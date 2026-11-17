@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 2x2 runs for the banking_knowledge facts experiment (PLAN-banking-facts.md), gpt-5.4-mini only.
-# Usage: bash src/experiments/tau_knowledge/run_2x2.sh <smoke|main> <ARM...|ALL>
+# 2x2 runs for the banking_knowledge facts experiment (PLAN-banking-facts.md).
+# Usage: [AGENT=haiku55] [EFFORT=none] [USERSIM=haiku55] [USER_EFFORT=none] \
+#          bash src/experiments/tau_knowledge/run_2x2.sh <smoke|main> <ARM...|ALL>
 #   smoke: 10 stratified tasks x 2 trials (regime and unit-cost check; plan says A and C).
 #          The first tasks by id are all recommend/transfer tasks while 69 of 97 tasks are
 #          unlock-chain tasks, so the smoke samples clusters: recommend 001 003, transfer 004,
@@ -9,11 +10,22 @@
 #   ARM:   A prose+openai_embeddings | B facts+openai_embeddings | C prose+golden_retrieval | D facts+golden_retrieval
 #          T title-prepended prose+openai_embeddings (control: the index embeds content only, and the
 #            facts rewrite copies the title's product name into the content; make_title_corpus.py)
-# Fixed: agent gpt-5.4-mini, user gpt-5.4-mini, temperature 0, seed 300, concurrency $CONC (default 6).
-# Results: data/simulations/bk_facts_<mode>_<arm>/results.json, log next to it. Re-running resumes.
+#   Models: AGENT and USERSIM are preset names from models.py (haiku55 sonnet55 mini gpt54 gpt52), EFFORT and
+#          USER_EFFORT one of none low medium high. models.py turns them into the model id and the arguments
+#          that vendor accepts, so a run changes vendor by changing the name (AGENT=mini EFFORT=low ...).
+# Fixed: seed 300, concurrency $CONC (default 6).
+# Results: data/simulations/bk_facts_<mode>_<arm>_<agent>-<effort>_<usersim>-<effort>/results.json, log next
+#          to it. Re-running resumes; another model or effort gets its own directory.
 set -u
 cd "$(dirname "$0")/../../.."
 MODE=${1:?mode smoke|main}; shift
+AGENT=${AGENT:-haiku55}; EFFORT=${EFFORT:-none}
+USERSIM=${USERSIM:-haiku55}; USER_EFFORT=${USER_EFFORT:-none}
+spec() { uv run python -m experiments.tau_knowledge.models "$1" "$2"; }
+AGENT_SPEC=$(spec "$AGENT" "$EFFORT") || exit 1
+USER_SPEC=$(spec "$USERSIM" "$USER_EFFORT") || exit 1
+AGENT_LLM=$(sed -n 1p <<<"$AGENT_SPEC"); AGENT_ARGS=$(sed -n 2p <<<"$AGENT_SPEC")
+USER_LLM=$(sed -n 1p <<<"$USER_SPEC"); USER_ARGS=$(sed -n 2p <<<"$USER_SPEC")
 CONC=${CONC:-6}
 TRIALS=${TRIALS:-4}   # main: TRIALS=2 for a first pass; re-run with TRIALS=4 later and only trials 3-4 are added (resume)
 FACTS=${FACTS:-data/tau2/domains/banking_knowledge/documents_facts}
@@ -43,12 +55,13 @@ for arm in $ARMS; do
     uv run python -m experiments.tau_knowledge.make_facts --validate-only $VAL --out "$FACTS" > /dev/null 2>&1 \
       || { echo "facts corpus at $FACTS fails validation for arm $arm (run make_facts${VAL:+ $VAL}, then --validate-only$VAL)"; exit 1; }
   fi
-  name="bk_facts_${MODE}_${arm}"
+  name="bk_facts_${MODE}_${arm}_${AGENT}-${EFFORT}_${USERSIM}-${USER_EFFORT}"
   mkdir -p data/simulations
   echo "[$(date +%H:%M:%S)] start $name retrieval=$RC kwargs=${KW:-none} $EXTRA conc=$CONC"
+  echo "  agent $AGENT_LLM $AGENT_ARGS | user $USER_LLM $USER_ARGS"
   uv run tau2 run --domain banking_knowledge --log-level WARNING --save-to "$name" --auto-resume \
-    --agent llm_agent --agent-llm gpt-5.4-mini --agent-llm-args '{"temperature": 0.0}' \
-    --user-llm gpt-5.4-mini --user-llm-args '{"temperature": 0.0}' --seed 300 \
+    --agent llm_agent --agent-llm "$AGENT_LLM" --agent-llm-args "$AGENT_ARGS" \
+    --user-llm "$USER_LLM" --user-llm-args "$USER_ARGS" --seed 300 \
     --retrieval-config "$RC" ${KW:+--retrieval-config-kwargs "$KW"} \
     --max-concurrency "$CONC" $EXTRA > "data/simulations/$name.log" 2>&1
   rc=$?

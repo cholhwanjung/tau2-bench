@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
+from experiments.tau_knowledge.models import resolve
 from tau2.domains.banking_knowledge.utils import (
     KNOWLEDGE_DATA_DIR,
     KNOWLEDGE_DOCUMENTS_DIR,
@@ -118,11 +119,12 @@ def call_llm(model: str, system: str, user: str, key: str) -> dict:
 
     from tau2.utils.llm_utils import get_response_cost, get_response_usage
 
+    model_id, llm_args = resolve(model)  # the arguments this vendor accepts
     resp = completion(
-        model=model,
+        model=model_id,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        temperature=0.0,
         num_retries=3,
+        **llm_args,
     )
     rec = {
         "content": resp.choices[0].message.content or "",
@@ -253,7 +255,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--src", type=Path, default=KNOWLEDGE_DOCUMENTS_DIR)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--model", default=DEFAULT_MODEL, help="a preset name or model id from models.py")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--max-retries", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0, help="only the first N docs (cost/format check)")
@@ -267,6 +269,10 @@ def main() -> None:
         sys.exit(show(args))
     if args.validate_only:
         sys.exit(validate_dir(args))
+    try:
+        resolve(args.model)
+    except ValueError as e:
+        ap.error(str(e))
     sys.exit(build(args))
 
 
