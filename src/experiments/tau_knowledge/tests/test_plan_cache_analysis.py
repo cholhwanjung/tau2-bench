@@ -8,8 +8,8 @@ import pytest
 
 from experiments.tau_knowledge import plan_cache_analysis as pca
 from experiments.tau_knowledge.plan_cache_analysis import (
-    agreement, calls, changes, contrast, estimate, executed, failure, graded_tools, hold_rate, load_arm, outcomes,
-    pass_k, per_sim, report, tool_counts,
+    agreement, break_even, calls, changes, contrast, estimate, executed, failure, gold_keys, graded_tools, hold_rate, load_arm,
+    outcomes, pass_k, per_sim, report, resolver_scores, tool_counts,
 )
 
 MODEL = "anthropic/claude-haiku-5-5"
@@ -136,6 +136,59 @@ def test_row_reports_latency_cost_recall_and_misapplication():
     assert same["misapplied"] is None
 
 
+# The procedure list of plans.json: what the resolver chooses from and what a correct run is cached under.
+PROCEDURES = {
+    "p_dispute#1": {"name": "Submit a cash back dispute", "trigger": "", "tools": [DISPUTE]},
+    "p_history#1": {"name": "Check dispute history", "trigger": "", "tools": [HISTORY]},
+    "p_other#1": {"name": "Order a card", "trigger": "", "tools": ["order_card_1111"]},
+    "p_advice#1": {"name": "Recommend an account", "trigger": "", "tools": []},
+}
+
+
+def looked_up(sim, *events):
+    """The simulation with one look-up record on each of its first assistant messages, as plan_agents.py leaves them."""
+    answers = [m for m in sim["messages"] if m["role"] == "assistant" and m.get("raw_data")]
+    for message, event in zip(answers, events):
+        message["raw_data"]["plan_cache"] = event
+    return sim
+
+
+def resolver_call(resolved, shown, cost=0.001, seconds=0.5):
+    return {"resolved": resolved, "hit": "recorded per call, not read", "shown": shown, "cost": cost, "seconds": seconds}
+
+
+def test_the_resolver_is_scored_against_the_procedures_of_the_gold_tools():
+    assert gold_keys(T1, PROCEDURES) == [frozenset({"p_dispute#1"})] and gold_keys(T2, PROCEDURES) == [frozenset({"p_history#1"})]
+    keys = gold_keys(T1, PROCEDURES)
+    # A procedure that names no tool can never be a key, so it does not count against precision.
+    assert resolver_scores({"p_dispute#1", "p_other#1", "p_advice#1"}, keys, PROCEDURES) == (0.5, 1.0)
+    assert resolver_scores({"p_advice#1"}, keys, PROCEDURES) == (None, 0.0)
+    assert resolver_scores({"p_other#1"}, [], PROCEDURES) == (0.0, None)  # a task with base tools only has no key
+
+
+def test_row_adds_the_look_ups_to_cost_and_latency_and_reports_the_hit():
+    sim = looked_up(run("t1", 0, True, *ALL_FOUR), resolver_call(["p_dispute#1"], ["p_dispute#1"]), resolver_call(["p_dispute#1", "p_other#1"], []))
+    got = pca.row(T1, sim, MODEL, STRATA["t1"], [], PROCEDURES)
+    assert (got["lookup_cost"], got["lookup_latency"]) == (pytest.approx(0.002), pytest.approx(1.0))
+    assert got["task_cost"] == pytest.approx(0.004) and got["task_latency"] == pytest.approx(got["agent_latency"] + 1.0)
+    assert (got["hit"], got["resolved"], got["shown"]) == ("some", 2, 1)  # a fragment for one of the two resolved procedures
+    assert (got["resolver_precision"], got["resolver_recall"]) == (0.5, 1.0)
+    # A resolved procedure that names no tool cannot have a fragment and does not make the hit partial.
+    whole = pca.row(T1, looked_up(run("t1", 1, True, *ALL_FOUR), resolver_call(["p_dispute#1", "p_advice#1"], ["p_dispute#1"])), MODEL, STRATA["t1"], [], PROCEDURES)
+    missed = pca.row(T1, looked_up(run("t1", 2, True, *ALL_FOUR), resolver_call(["p_other#1"], [])), MODEL, STRATA["t1"], [], PROCEDURES)
+    assert (whole["hit"], missed["hit"]) == ("all", "none")
+    # No look-up: the totals are the agent's own. A raw replay has a look-up time and no hit kind.
+    plain = pca.row(T1, run("t1", 3, True, *ALL_FOUR), MODEL, STRATA["t1"], [], PROCEDURES)
+    assert (plain["hit"], plain["lookup_cost"], plain["task_cost"], plain["resolver_recall"]) == (None, 0, plain["agent_cost"], None)
+    replayed = pca.row(T1, looked_up(run("t1", 4, True, *ALL_FOUR), {"replayed": "task_021/0", "cost": 0.0, "seconds": 0.3}), MODEL, STRATA["t1"], [])
+    assert (replayed["hit"], replayed["lookup_latency"]) == (None, pytest.approx(0.3))
+
+
+def test_break_even_is_the_build_cost_over_the_saving_per_task():
+    assert break_even(17.0, 0.097, 0.012) == pytest.approx(200)
+    assert break_even(17.0, 0.012, 0.012) is None and break_even(17.0, 0.010, 0.012) is None
+
+
 def rows(*passes, calls_of=None):
     return [{"success": p, "calls": (calls_of or {}).get(i, [])} for i, p in enumerate(passes)]
 
@@ -215,3 +268,39 @@ def test_report_end_to_end(results):
     assert any("| pass^1 | 0.500 |" in l for l in contrast_rows) and any("| pass^1, stratum B | 0.500 |" in l for l in contrast_rows)
     assert "| t1 | A | 2/4 | 4/4 |" in text and "| t2 | B | 0/4 | 2/4 |" in text
     assert 'retrieval=openai_embeddings {"ontology_dir": "x"}' in text
+
+
+def test_the_plan_cache_arm_is_contrasted_with_the_large_model_baseline(results):
+    arms, infra, infos = {}, {}, {}
+    for name, path in zip(("S0", "A2"), results):
+        arms[name], infra[name], infos[name] = load_arm(path, STRATA)
+    rows = [l for l in report(arms, infra, infos).splitlines() if l.startswith("| A2 - S0 |")]
+    assert any("| pass^1 | 0.500 |" in l for l in rows)
+    assert any("| agent + look-up cost, mean, relative |" in l for l in rows) and any("| agent + look-up latency, median, relative |" in l for l in rows)
+
+
+def test_report_shows_the_look_ups_and_the_break_even(results, tmp_path):
+    sims = [looked_up(run("t1", i, True, *ALL_FOUR), resolver_call(["p_dispute#1"], ["p_dispute#1"])) for i in range(2)]
+    sims += [looked_up(run("t2", i, False, verify()), resolver_call(["p_other#1", "p_advice#1"], [])) for i in range(2)]
+    path = tmp_path / "A2.json"
+    info = {"agent_info": {"llm": MODEL, "llm_args": {}}, "user_info": {"llm": MODEL}, "retrieval_config": "openai_embeddings", "retrieval_config_kwargs": None}
+    path.write_text(json.dumps({"info": info, "tasks": [T1, T2], "simulations": sims}))
+    arms, infra, infos = {}, {}, {}
+    for name, source in (("A0", results[0]), ("A2", str(path))):
+        arms[name], infra[name], infos[name] = load_arm(source, STRATA, PROCEDURES)
+    text = report(arms, infra, infos, build_cost=17.0)
+    line = lambda label: next(l for l in text.splitlines() if l.startswith(f"| {label} |"))
+    assert "## 7. Plan cache look-ups" in text and "| metric | A2 |" in text  # only the arm that looked anything up
+    assert line("simulations with a fragment for all of the resolved procedures").split("|")[2].strip() == "2 / 4 (0.500)"
+    assert line("simulations with a fragment for none of the resolved procedures").split("|")[2].strip() == "2 / 4 (0.500)"
+    assert line("resolver precision").split("|")[2].strip() == "0.500" and line("resolver recall").split("|")[2].strip() == "0.500"
+    assert line("pass^1 when the hit is all").split("|")[2].strip() == "1.000" and line("pass^1 when the hit is none").split("|")[2].strip() == "0.000"
+    assert [c.strip() for c in line("look-up cost, mean ($)").split("|")[2:-1]] == ["0.0000", "0.0010"]
+    assert [c.strip() for c in line("agent + look-up cost, mean ($)").split("|")[2:-1]] == ["0.0020", "0.0030"]
+    assert "Break-even of A2 against A0: build cost $17.00 / ($0.0020 - $0.0030 per task) = never: A2 does not cost less per task" in text
+    assert "Plan cache look-ups" not in report({"A0": arms["A0"]}, infra, infos)
+    # Both tasks have a discoverable gold tool that a procedure names, so both have a key.
+    assert [r["keyed"] for r in arms["A2"]["t1"]] == [True, True]
+    assert next(l for l in text.splitlines() if "| pass^1, tasks with a procedure key |" in l).split("|")[-2].strip() == "2"
+    unkeyed = pca.row(T1, run("t1", 0, True, *ALL_FOUR), MODEL, STRATA["t1"], [], {"p_other#1": PROCEDURES["p_other#1"]})
+    assert unkeyed["keyed"] is False and pca.row(T1, run("t1", 0, True, *ALL_FOUR), MODEL, STRATA["t1"], [])["keyed"] is None

@@ -2,9 +2,11 @@
 
 usage:
   uv run python -m experiments.tau_knowledge.plan_cache_analysis \
-      A0=data/simulations/bk_plan_test_A0_haiku55-none_haiku55-none/results.json A1=... [--out FILE] [--json FILE]
+      A0=data/simulations/bk_plan_test_A0_haiku55-none_haiku55-none/results.json A1=... [--out FILE] [--json FILE] \
+      [--plans DIR] [--build-cost DOLLARS]
 
-Any arm names work; the contrasts A1-A0, A2-A1, A2-A0 and A2-R1 appear when both arms are given.
+Any arm names work; the contrasts A1-A0, A2-A1, A2-A0, A2-R1, A2-S0 and S0-A0 appear when both arms are
+given. S0 is the baseline run with the large model; the other arms run with the small one.
 Infrastructure-error simulations are excluded and counted. Intervals are 95% percentile intervals
 of a bootstrap over tasks, paired over tasks for a contrast.
 
@@ -33,6 +35,19 @@ Definitions
                     the same tokens without caching. Cache read share = prompt tokens read from the cache /
                     prompt tokens.
   agent latency     sum of the agent's generation times in a simulation.
+  look-up           what an arm does before the agent answers: the resolver call of the plan-cache arm, the
+                    embedding call of the raw-replay arm (plan_agents.py records each one). Its cost and time
+                    are added to the agent's wherever arms are compared.
+  hit kind          per simulation of the plan-cache arm: the cache had a fragment for all, some or none of
+                    the procedures the resolver named during the conversation. Procedures that name no tool
+                    are left out: a fragment is made of tool calls, so they cannot have one.
+  resolver precision, recall  against the procedures the task's gold discoverable tools belong to (the keys a
+                    correct run would be cached under; a tool named by several procedures counts as found when
+                    any of them is resolved). Precision is over the resolved procedures that name a tool.
+  task with a procedure key  a task whose gold has a discoverable tool that a procedure names. Only these can
+                    be hit; a task with base tools only has no key, and the plan-cache arm acts on it as A1.
+  break-even        build cost / (baseline cost per task - plan-cache cost per task), in tasks. Build cost is
+                    given with --build-cost: the ontology extraction plus the runs that collected successes.
   recall, searches  required documents surfaced by KB_search and search calls, per simulation (analysis.py).
 """
 
@@ -50,13 +65,14 @@ from pathlib import Path
 import litellm
 
 from experiments.tau_knowledge.analysis import INFRA, fmt, sim_metrics
+from experiments.tau_knowledge.plan_cache import PLAN_CACHE_DIR, attribute, gold_steps
 from experiments.tau_knowledge.strata import LABELS, STRATA_PATH
 from tau2.domains.banking_knowledge.tools import KnowledgeTools, KnowledgeUserTools
 from tau2.domains.banking_knowledge.utils import KNOWLEDGE_TASK_SET_PATH
 from tau2.environment.toolkit import MUTATES_STATE_ATTR
 from tau2.metrics.agent_metrics import pass_hat_k
 
-CONTRASTS = [("A1", "A0"), ("A2", "A1"), ("A2", "A0"), ("A2", "R1")]
+CONTRASTS = [("A1", "A0"), ("A2", "A1"), ("A2", "A0"), ("A2", "R1"), ("A2", "S0"), ("S0", "A0")]
 ACCESS = {"unlock_discoverable_agent_tool", "give_discoverable_user_tool"}
 WRAPPED = {"call_discoverable_agent_tool": "agent_tool_name", "call_discoverable_user_tool": "discoverable_tool_name"}
 TRANSFERS = {
@@ -138,10 +154,31 @@ def failure(gold: Counter, done: Counter, transferred: bool) -> str:
     return "transfer" if transferred else "incomplete"
 
 
-def row(task: dict, sim: dict, model: str, stratum: dict | None, train_counts: list[Counter]) -> dict:
+def gold_keys(task: dict, procedures: dict) -> list[frozenset[str]]:
+    """The procedures a correct run of the task would be cached under: one set per discoverable gold tool."""
+    owners = attribute(gold_steps(task), procedures, mutates)
+    return list(dict.fromkeys(frozenset(o) for o in owners if o))
+
+
+def resolver_scores(resolved: set[str], keys: list[frozenset[str]], procedures: dict) -> tuple[float | None, float | None]:
+    """Precision over the resolved procedures that name a tool, recall over the gold sets; None when undefined."""
+    judged = {pid for pid in resolved if procedures[pid]["tools"]}
+    wanted = set().union(*keys)
+    precision = len(judged & wanted) / len(judged) if judged else None
+    recall = sum(bool(resolved & k) for k in keys) / len(keys) if keys else None
+    return precision, recall
+
+
+def break_even(build_cost: float, baseline: float, cached: float) -> float | None:
+    """Tasks after which the build cost is paid back, or None when the plan-cache arm does not cost less."""
+    return build_cost / (baseline - cached) if baseline > cached else None
+
+
+def row(task: dict, sim: dict, model: str, stratum: dict | None, train_counts: list[Counter], procedures: dict | None = None) -> dict:
     """One simulation: the metrics of analysis.sim_metrics plus what this experiment reports.
 
     train_counts: the state-changing tool counts in the gold of the task's contrast train tasks.
+    procedures: the procedure list of plans.json, for scoring the resolver; without it the scores are None.
     """
     out = sim_metrics(task, sim)
     ran = executed(sim)
@@ -150,9 +187,27 @@ def row(task: dict, sim: dict, model: str, stratum: dict | None, train_counts: l
     agent = [m for m in sim["messages"] if m["role"] == "assistant" and m.get("usage")]
     failed = not out["success"]
     others = [c for c in train_counts if c != tool_counts(gold)]  # the same counts as its own gold cannot be told apart
+    lookups = [m["raw_data"]["plan_cache"] for m in sim["messages"] if m["role"] == "assistant" and (m.get("raw_data") or {}).get("plan_cache")]
+    resolver_calls = [e for e in lookups if "resolved" in e]
+    resolved = {pid for e in resolver_calls for pid in e["resolved"]}
+    shown = {pid for e in resolver_calls for pid in e["shown"]}
+    could_hit = {pid for pid in resolved if procedures[pid]["tools"]} if procedures else resolved
+    keys = gold_keys(task, procedures) if procedures else None
+    precision, recall = resolver_scores(resolved, keys, procedures) if procedures and resolver_calls else (None, None)
+    latency = sum(m.get("generation_time_seconds") or 0.0 for m in agent)
     out.update(
         stratum=stratum["stratum"] if stratum else None,
-        agent_latency=sum(m.get("generation_time_seconds") or 0.0 for m in agent),
+        agent_latency=latency,
+        lookup_cost=sum(e["cost"] for e in lookups),
+        lookup_latency=sum(e["seconds"] for e in lookups),
+        task_cost=out["agent_cost"] + sum(e["cost"] for e in lookups),
+        task_latency=latency + sum(e["seconds"] for e in lookups),
+        keyed=bool(keys) if procedures else None,
+        hit=("none" if not shown else "all" if shown == could_hit else "some") if resolver_calls else None,
+        resolved=len(resolved) if resolver_calls else None,
+        shown=len(shown) if resolver_calls else None,
+        resolver_precision=precision,
+        resolver_recall=recall,
         agent_cost_uncached=sum(
             sum(litellm.cost_per_token(model=model, prompt_tokens=m["usage"]["prompt_tokens"], completion_tokens=m["usage"]["completion_tokens"]))
             for m in agent
@@ -166,7 +221,7 @@ def row(task: dict, sim: dict, model: str, stratum: dict | None, train_counts: l
     return out
 
 
-def load_arm(path: str, strata: dict) -> tuple[dict[str, list[dict]], int, dict]:
+def load_arm(path: str, strata: dict, procedures: dict | None = None) -> tuple[dict[str, list[dict]], int, dict]:
     """Rows of one results file by task, in trial order; the number of excluded simulations; the run info."""
     res = json.loads(Path(path).read_text())
     tasks = {t["id"]: t for t in res["tasks"]}
@@ -182,7 +237,7 @@ def load_arm(path: str, strata: dict) -> tuple[dict[str, list[dict]], int, dict]
             tool_counts(changes(gold_actions(json.loads((task_dir / f"{t}.json").read_text()))))
             for t in (stratum["contrast"] if stratum else [])
         ]
-        groups[sim["task_id"]].append(row(tasks[sim["task_id"]], sim, model, stratum, train_counts))
+        groups[sim["task_id"]].append(row(tasks[sim["task_id"]], sim, model, stratum, train_counts, procedures))
     rows = [r for g in groups.values() for r in g]
     if any(r["search_calls"] for r in rows):  # a search arm: not searching counts as recall 0
         for r in rows:
@@ -265,7 +320,7 @@ def table(header: list[str], rows: list[list]) -> list[str]:
     return ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)] + ["| " + " | ".join(map(str, r)) + " |" for r in rows]
 
 
-def report(arms: dict[str, dict[str, list[dict]]], infra: dict[str, int], infos: dict[str, dict]) -> str:
+def report(arms: dict[str, dict[str, list[dict]]], infra: dict[str, int], infos: dict[str, dict], build_cost: float | None = None) -> str:
     names = list(arms)
     groups = {c: list(arms[c].values()) for c in names}
     rows = {c: [r for g in groups[c] for r in g] for c in names}
@@ -294,10 +349,13 @@ def report(arms: dict[str, dict[str, list[dict]]], infra: dict[str, int], infos:
         per_arm("agent cost, mean ($)", lambda c: fmt(per_sim("agent_cost")(groups[c]), 4)),
         per_arm("agent cost without caching, mean ($)", lambda c: fmt(per_sim("agent_cost_uncached")(groups[c]), 4)),
         per_arm("cache read share of agent prompt tokens", lambda c: fmt(cached(c))),
+        per_arm("look-up cost, mean ($)", lambda c: fmt(per_sim("lookup_cost")(groups[c]), 4)),
+        per_arm("agent + look-up cost, mean ($)", lambda c: fmt(per_sim("task_cost")(groups[c]), 4)),
         per_arm("user simulator cost, mean ($)", lambda c: fmt(per_sim("user_cost")(groups[c]), 4)),
-        per_arm("total cost, all simulations ($)", lambda c: fmt(sum(r["agent_cost"] + r["user_cost"] for r in rows[c]), 2)),
+        per_arm("total cost, all simulations ($)", lambda c: fmt(sum(r["task_cost"] + r["user_cost"] for r in rows[c]), 2)),
         per_arm("agent latency, median (s)", lambda c: fmt(per_sim("agent_latency", median)(groups[c]), 1)),
         per_arm("agent latency, p90 (s)", lambda c: fmt(per_sim("agent_latency", p90)(groups[c]), 1)),
+        per_arm("agent + look-up latency, median (s)", lambda c: fmt(per_sim("task_latency", median)(groups[c]), 1)),
         per_arm("wall clock, median (s)", lambda c: fmt(per_sim("duration_s", median)(groups[c]), 1)),
         per_arm("agent LLM calls, mean", lambda c: fmt(per_sim("agent_msgs")(groups[c]), 1)),
         per_arm("agent output tokens, mean", lambda c: fmt(per_sim("agent_completion_tokens")(groups[c]), 0)),
@@ -341,8 +399,8 @@ def report(arms: dict[str, dict[str, list[dict]]], infra: dict[str, int], infos:
             stats += [("hold rate", hold_rate, False, 3)] if both > 1 else []
             stats += [
                 ("action agreement", agreement, False, 3), ("required-document recall", per_sim("recall"), False, 3),
-                ("search calls", per_sim("search_calls"), False, 2), ("agent cost, mean, relative", per_sim("agent_cost"), True, 3),
-                ("agent latency, median, relative", per_sim("agent_latency", median), True, 3),
+                ("search calls", per_sim("search_calls"), False, 2), ("agent + look-up cost, mean, relative", per_sim("task_cost"), True, 3),
+                ("agent + look-up latency, median, relative", per_sim("task_latency", median), True, 3),
             ]
             for label, stat, relative, nd in stats:
                 value, ci, n = contrast(arms[a], arms[b], stat, relative)
@@ -350,9 +408,32 @@ def report(arms: dict[str, dict[str, list[dict]]], infra: dict[str, int], infos:
             for s in strata:
                 value, ci, n = contrast(arms[a], arms[b], pass_k(1), tasks=members[s])
                 out.append([f"{b} - {a}", f"pass^1, stratum {s}", fmt(value), f"[{fmt(ci[0])}, {fmt(ci[1])}]", n])
+            keyed = sorted(t for t, g in arms[a].items() if g[0]["keyed"])
+            if keyed:
+                value, ci, n = contrast(arms[a], arms[b], pass_k(1), tasks=keyed)
+                out.append([f"{b} - {a}", "pass^1, tasks with a procedure key", fmt(value), f"[{fmt(ci[0])}, {fmt(ci[1])}]", n])
         L += ["\n## 6. Contrasts (an interval that contains 0 shows no difference)\n"] + table(["contrast", "metric", "difference", "95% interval", "tasks"], out)
 
-    L += ["\n## 7. Passes per task\n"] + table(["task", "stratum"] + names, [
+    looked = [c for c in names if any(r["hit"] for r in rows[c])]
+    if looked:
+        hits = {c: Counter(r["hit"] for r in rows[c] if r["hit"]) for c in looked}
+        per_hit = lambda label, get: [label] + [get(c) for c in looked]
+        L += ["\n## 7. Plan cache look-ups\n"] + table(["metric"] + looked, [
+            *[per_hit(f"simulations with a fragment for {kind} of the resolved procedures", lambda c, kind=kind: share(hits[c][kind], sum(hits[c].values()))) for kind in ("all", "some", "none")],
+            per_hit("procedures resolved per simulation", lambda c: fmt(per_sim("resolved")(groups[c]), 2)),
+            per_hit("fragments shown per simulation", lambda c: fmt(per_sim("shown")(groups[c]), 2)),
+            per_hit("resolver precision", lambda c: fmt(per_sim("resolver_precision")(groups[c]))),
+            per_hit("resolver recall", lambda c: fmt(per_sim("resolver_recall")(groups[c]))),
+            *[per_hit(f"pass^1 when the hit is {kind}", lambda c, kind=kind: fmt(mean(r["success"] for r in rows[c] if r["hit"] == kind))) for kind in ("all", "some", "none")],
+        ])
+        if build_cost is not None:
+            cost = lambda c: per_sim("task_cost")(groups[c])
+            for c, base in [(c, base) for c in looked for base in ("A0", "S0") if base in arms]:
+                tasks_needed = break_even(build_cost, cost(base), cost(c))
+                L.append(f"\nBreak-even of {c} against {base}: build cost ${build_cost:.2f} / (${cost(base):.4f} - ${cost(c):.4f} per task) = "
+                         + (f"{tasks_needed:,.0f} tasks" if tasks_needed else f"never: {c} does not cost less per task"))
+
+    L += ["\n## 8. Passes per task\n"] + table(["task", "stratum"] + names, [
         [t, stratum_of[t] or "-"] + [f"{sum(r['success'] for r in arms[c][t])}/{len(arms[c][t])}" if t in arms[c] else "-" for c in names]
         for t in sorted(stratum_of)
     ])
@@ -364,13 +445,17 @@ def main() -> None:
     ap.add_argument("runs", nargs="+", help="NAME=path/to/results.json")
     ap.add_argument("--out", help="write the report to this file")
     ap.add_argument("--json", help="write the per-simulation rows to this file")
+    ap.add_argument("--plans", default=str(PLAN_CACHE_DIR), help="directory of plans.json, for scoring the resolver")
+    ap.add_argument("--build-cost", type=float, help="dollars spent building the ontology and the cache, for the break-even")
     args = ap.parse_args()
     strata = json.loads(STRATA_PATH.read_text())["tasks"]
+    plans = Path(args.plans) / "plans.json"
+    procedures = json.loads(plans.read_text())["procedures"] if plans.exists() else None
     arms, infra, infos = {}, {}, {}
     for spec in args.runs:
         name, path = spec.split("=", 1)
-        arms[name], infra[name], infos[name] = load_arm(path, strata)
-    text = report(arms, infra, infos)
+        arms[name], infra[name], infos[name] = load_arm(path, strata, procedures)
+    text = report(arms, infra, infos, args.build_cost)
     print(text)
     if args.out:
         Path(args.out).write_text(text + "\n")
