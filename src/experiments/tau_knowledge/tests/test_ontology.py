@@ -244,6 +244,91 @@ def test_sheet_template_has_one_data_slot():
     assert ontology_audit.TEMPLATE_PATH.read_text().count("__DATA__") == 1
 
 
+# ---- model judges ----
+
+
+def audited(doc_id: str, tools: list[str]) -> dict:
+    """A document as a judge gets it."""
+    return {
+        **by_id()[doc_id],
+        "tools": tools,
+        "prefilled_na": [] if tools else list(ontology_audit.NEEDS_A_TOOL),
+        "records": [{"type": r["type"], "name": r["name"], "text": r["text"]} for r in parse_records(FACTS[doc_id])],
+    }
+
+
+def judged(document: dict, changed: dict | None = None) -> dict:
+    """A judge's verdicts for one document: every check it has to judge passes, except those in `changed`."""
+    row = {
+        c["id"]: {"verdict": "pass", "reason": "", "note": "", "document_quote": "", "record_quote": ""}
+        for c in QUESTIONS["audit"]["checks"]
+        if c["id"] not in document["prefilled_na"]
+    }
+    for check_id, judgment in (changed or {}).items():
+        row[check_id] = {**row[check_id], **judgment}
+    return row
+
+
+def test_each_pass_gives_every_document_to_one_judge():
+    ids = [f"doc_{i:02d}" for i in range(30)]
+    first, second = ontology_audit.judge_batches(ids, 1), ontology_audit.judge_batches(ids, 2)
+    assert [len(batch) for batch in first] == [8, 8, 8, 6] and sum(first, []) == ids
+    assert sorted(sum(second, [])) == ids and second != first
+    assert second == ontology_audit.judge_batches(ids, 2)
+
+
+def test_a_judge_gets_the_instructions_the_documents_and_every_record():
+    text = ontology_audit.render_bundle(QUESTIONS, [audited(DISPUTE, ["file_dispute_1234"]), audited(REFERRAL, [])])
+    assert "{checks}" not in text and all(c["pass"] in text for c in QUESTIONS["audit"]["checks"])
+    assert "checks to judge: Q9.procedure_present, Q2.order, Q3.caller, Q4.preconditions, Q5.exceptions, Q7.unlock\n" in text
+    assert "checks to judge: Q9.procedure_present, Q2.order, Q4.preconditions, Q5.exceptions\n" in text
+    assert "Verify the customer. Use file_dispute_1234." in text and text.count("| Procedure | counts]") == 2
+    assert "| Other | does not count]\n### Other\nNothing else." in text
+
+
+def test_a_judges_file_is_checked_against_the_texts():
+    document = audited(DISPUTE, ["file_dispute_1234"])
+    fail = {"verdict": "fail", "reason": "wrong", "note": "The order is changed.", "document_quote": "Internal: Filing a Dispute", "record_quote": "1. Use  file_dispute_1234."}
+    rows, problems = ontology_audit.check_batch({"judgments": {DISPUTE: judged(document, {"Q2.order": fail})}}, [document], QUESTIONS)
+    assert problems == [] and rows[DISPUTE]["Q2.order"]["reason"] == "wrong" and rows[DISPUTE]["Q4.preconditions"]["verdict"] == "pass"
+
+    bad = judged(document, {
+        "Q2.order": {"verdict": "fail", "note": "The order is changed."},
+        "Q3.caller": {"verdict": "na"},
+        "Q4.preconditions": {"document_quote": "Verify the caller."},
+        "Q5.exceptions": {"record_quote": "Transfer to a supervisor."},
+    })
+    del bad["Q7.unlock"]
+    assert ontology_audit.check_batch({"judgments": {DISPUTE: bad}}, [document], QUESTIONS)[1] == [
+        f"{DISPUTE} Q2.order: fail without a reason",
+        f"{DISPUTE} Q3.caller: na without a note",
+        f"{DISPUTE} Q4.preconditions: document_quote does not occur in the text",
+        f"{DISPUTE} Q5.exceptions: record_quote does not occur in the text",
+        f"{DISPUTE} Q7.unlock: no verdict",
+    ]
+
+
+def test_a_document_without_a_tool_gets_caller_and_unlock_by_rule():
+    document = audited(REFERRAL, [])
+    rows, problems = ontology_audit.check_batch({"judgments": {REFERRAL: judged(document)}}, [document], QUESTIONS)
+    assert problems == [] and {c for c, j in rows[REFERRAL].items() if j.get("prefilled")} == set(ontology_audit.NEEDS_A_TOOL)
+    assert ontology_audit.score({"meta": judgments({})["meta"], "judgments": rows})["not_applicable"] == 2
+
+
+def test_two_passes_combine_to_the_more_severe_verdict():
+    def one(verdict: str, note: str = "") -> dict:
+        return {"verdict": verdict, "reason": "wrong" if verdict == "fail" else "", "note": note, "document_quote": "", "record_quote": ""}
+
+    by_rule = {"verdict": "na", "reason": "", "note": "", "prefilled": True}
+    first = {"a": {"Q2.order": one("pass"), "Q4.preconditions": one("pass"), "Q5.exceptions": one("na", "no procedure"), "Q3.caller": by_rule}}
+    second = {"a": {"Q2.order": one("pass"), "Q4.preconditions": one("fail", "a changed number"), "Q5.exceptions": one("pass"), "Q3.caller": by_rule}}
+    final, agreement = ontology_audit.combine(first, second)
+    assert {c: j["verdict"] for c, j in final["a"].items()} == {"Q2.order": "pass", "Q4.preconditions": "fail", "Q5.exceptions": "na", "Q3.caller": "na"}
+    assert final["a"]["Q4.preconditions"]["reason"] == "wrong" and final["a"]["Q4.preconditions"]["passes"] == ["pass", "fail"]
+    assert (agreement["judged"], agreement["agreed"]) == (3, 1) and agreement["per_check"]["Q2.order"] == 1.0
+    assert [(d["check"], d["pass_1"], d["pass_2"]) for d in agreement["disagreements"]] == [("Q4.preconditions", "pass", "fail"), ("Q5.exceptions", "na", "pass")]
+
+
 # ---- delivery ----
 
 

@@ -1,12 +1,12 @@
 {
-  "version": 1,
-  "status": "Written and frozen before the ontology was built. A change to this file starts a new ontology version; the ontology records this file's sha256.",
+  "version": 2,
+  "status": "Version 1 was written and frozen before the ontology was built (sha256 57d455c3bf2c1a669733ecc49c8eda4b3f2ab16f81bfe61136200da907d0fd61). Version 2 changes who judges the audit, from a person to a language model, and adds the safeguards under audit.judge; the questions, the checks, the sample and the threshold are unchanged. It was written on 2026-12-02 after the extraction and the build, and before any judgment under it was made. A change to this file starts a new ontology version; the ontology records this file's sha256.",
   "method": {
     "requirements": "ontology requirements specification with competency questions (NeOn methodology; Gruninger and Fox)",
     "question_types": "scoping and validating questions (Keet and Khan, arXiv 2412.13688)",
     "conceptualisation": "no class or relation that no question needs (eXtreme Design)",
     "construction": "re-engineering of a non-ontological resource (NeOn): rules over document ids, titles and tool names build the backbone; a language model fills the slots of procedure records and nothing else",
-    "verification": "every question becomes a check; no language model takes part in verification"
+    "verification": "every question becomes a check; the exhaustive checks use no language model; the audit checks are judged by a language model stronger than the extractor, twice and independently (see audit)"
   },
   "requirements": {
     "purpose": "Give a customer-service agent the knowledge it needs to handle a request as types and relations, and serve as the key of a plan cache.",
@@ -129,7 +129,19 @@
     {"id": "condition_words", "unit": "candidate procedure document", "pass": "reported: negation and condition words of the document that are missing from its records; no threshold", "words": ["not", "never", "no", "cannot", "unless", "only", "except", "without", "must", "before", "after", "if"]}
   ],
   "audit": {
-    "who": "a person; no language model judges",
+    "who": "a language model stronger than the model that extracted the records, chosen by the user; a person rules only on what is put to them",
+    "judge": {
+      "model": "claude-opus-5-5",
+      "extractor": "claude-sonnet-5-5 at low effort",
+      "instructions": "audit_judge.md, given to every judge unchanged",
+      "isolation": "each judge is a separate agent that does not see the builder's conversation; its prompt (JUDGE_PROMPT in ontology_audit.py) names one input file, which holds the instructions, the document text and the records, and tells it to open no other file and to use nothing else in its context; it sees no task file and no other judgment",
+      "passes": 2,
+      "batches": "four judges per pass; pass 1 takes the sample in its drawn order and pass 2 reshuffles it with seed 2, so the two passes group the documents differently",
+      "evidence": "every verdict quotes the document and the records; code checks that each quote occurs in the text it is attributed to; a judge whose file is incomplete or fails that check is asked once to correct it, and the returns are counted",
+      "final": "per check: fail if either pass says fail, otherwise not applicable if either says so, otherwise pass. The accuracy compared with the threshold is this conservative one; the agreement of the two passes, the accuracy of each pass and the accuracy when the more favourable verdict is taken are reported with it",
+      "person": "the disagreements and the fails are listed with their evidence; a person may overrule them, and overruled verdicts are reported separately",
+      "limits": "the judge is not the strongest model available on the day (Claude Fable 5.2 was; the user chose Opus 5.5 as sufficient on 2026-12-02); extractor and judge are models of one vendor, so their errors may be correlated; the session that built the ontology wrote the judging conventions and ran the judges; the judges run as agents inside the builder's project, so its instruction file and its memory index are in their context: the index states the threshold and the state of the build, and no verdict on any document"
+    },
     "unit": "candidate procedure document, with every record extracted from it",
     "sample": {
       "population": "the candidate procedure documents, ids sorted",
@@ -152,6 +164,6 @@
     "threshold": 0.9,
     "on_pass": "the version is frozen; the errors found are listed and the records are not edited by hand",
     "on_miss": "the extraction prompt or the rules are fixed, every document is extracted again and the reserve documents are audited; a second miss stops the build",
-    "when": "before any agent run; judged from the document text alone, without task files"
+    "when": "before any agent run that uses the ontology (stage 0, which does not use it, ran on 2026-12-02 before the audit); judged from the document text alone, without task files"
   }
 }
