@@ -55,6 +55,68 @@ TRIALS=4 bash src/experiments/tau_knowledge/run_2x2.sh main C D            # add
 
 Notes
 - Models: pass a preset and an effort, not raw arguments. Claude 5.5 models reject `temperature` and what litellm makes of `reasoning_effort`, and for GPT-5 models litellm drops `temperature`; `models.py` holds the spelling each vendor accepts and `tests/test_models.py` checks the resulting requests against a mocked transport. Claude presets need `ANTHROPIC_API_KEY` in `.env`. Two calls stay on OpenAI whatever the preset: the dense retrieval embeddings (text-embedding-3-large) and tau2's NL-assertion judge (gpt-4.1). `make_facts.py` extracts with the `sonnet55` preset (Claude Sonnet 5.5 at low effort) unless `--model` says otherwise; its cost on that model has not been measured (the earlier estimates, about 1 cent for 5 documents, $6 for all 698 and $3 for the 218 required ones, were for gpt-5.4).
+- Prompt caching: the Claude presets add `cache_control_injection_points`, with which litellm marks the system prompt (the tool definitions come before it, so they are covered) and the last message of every request. tau2 saves each reply's `raw_data`, so the cache counts are in the results file without a core change: `raw_data.usage.cache_read_input_tokens`, `cache_creation_input_tokens` and `prompt_tokens_details.cached_tokens`; `usage.prompt_tokens` is the sum of fresh, read and written tokens. Checked against a mocked transport only (`tests/test_models.py`); the first live check is the stage 0 run below.
 - `make_facts.py` exits 1 and lists the documents whose facts still miss a tool name or number after `--max-retries` (default 2). Inspect them with `--show`; `run_2x2.sh` runs `--validate-only` and refuses to start B/D while any document is missing or failing. The manifest is written beside the directory (`documents_facts_MANIFEST.json`), never inside it, because the knowledge base loads every `*.json` in the directory as a document.
 - The facts corpus gets its own embedding cache entry (content hash), computed once by the runner's warm-up before the simulations start.
 - `data/.facts_cache/` holds the raw LLM responses (gitignored); delete it to force re-extraction.
+
+## Ontology of the knowledge base, its card and scoped search
+
+Design: `PLAN-banking-ontology-plan-cache.md` (repo root), stage 1. The ontology is built from the 698 documents only; no task file is read. Rules over document ids, titles and tool names give the backbone (families, products, tools, candidate procedure documents); a language model fills the slots of Procedure and Tool records for the candidate documents and nothing else. `competency_questions.json` was frozen before the build and names every check.
+
+| file | role |
+|---|---|
+| `split.json` | train 22 / test 66 / unpassable 9 tasks (seed 0). Everything that is built or tuned may use the train tasks only |
+| `competency_questions.json` | requirements, the ten competency questions with their checks, and the human audit protocol; the ontology records this file's sha256 |
+| `ontology.py` | `backbone` (rules), `extract` (records of the candidate documents through `make_facts.py`), `build` (`ontology.json` and `checks.json`; exits 1 if an exhaustive check fails) |
+| `ontology_audit.py`, `audit_sheet.html` | `sheet` writes the page a person fills in (30 sampled documents, six judgments each, exported as JSON); `score` turns the export into accuracy against the 90% bar |
+| `ontology_retrieval.py` | the ontology card for the system prompt and ontology-scoped `KB_search` |
+| `tests/test_ontology.py` | rules, record parser, every check failing on a broken fact, audit score, scoping, the retrieval hook |
+
+Core change behind it (tau2): `RetrievalVariant.ontology_dir` + `resolve_variant(ontology_dir=...)`. With it `build_policy` appends the card to the policy and `build_tools` wraps the `KB_search` pipeline. The tools and the number of results are those of the baseline.
+
+```bash
+uv run python -m experiments.tau_knowledge.ontology backbone                # counts from the rules, no LLM call
+uv run python -m experiments.tau_knowledge.ontology extract                 # billed: 60 candidate documents, Claude Sonnet 5.5, cached
+uv run python -m experiments.tau_knowledge.ontology build                   # ontology.json + checks.json, no LLM call
+uv run python -m experiments.tau_knowledge.ontology_audit sheet             # experiment-notes/audit/ontology_audit_sheet_first.html
+uv run python -m experiments.tau_knowledge.ontology_audit score experiment-notes/audit/ontology_audit_judgments_first.json
+uv run python -m experiments.tau_knowledge.ontology_retrieval               # print the card
+```
+
+An arm with the ontology is the baseline arm plus one kwarg:
+
+```bash
+--retrieval-config openai_embeddings --retrieval-config-kwargs '{"ontology_dir": "data/tau2/domains/banking_knowledge/ontology"}'
+```
+
+Notes
+- Outputs live in `data/tau2/domains/banking_knowledge/ontology/`: `procedure_facts/` (one record file per candidate document) with `procedure_facts_MANIFEST.json` beside it, `ontology.json`, `checks.json`. The extraction of the 60 documents cost $0.99 on 2026-12-02 (129k input and 73k output tokens).
+- The audit judges the extracted records, so a new extraction needs a new audit: the sheet's key includes a hash of the records, and judgments saved for other records do not load into it. `--reserve` writes the sheet for the 30 reserve documents, which are audited only after a miss.
+- The card names no tool. Scoped search changes results only when a query names a product exactly as the card writes it: among the top results, documents of other products give way to documents of the named product, at most five of them and lowest-ranked first. Documents that belong to no product (general topics, procedures) keep their place. The rule was chosen on the train tasks; the measurement is `experiment-notes/scripts/scope_recall_train_2026-12-02.py`.
+
+## Runs and analysis for the ontology and plan-cache experiment
+
+Design: `PLAN-banking-ontology-plan-cache.md`, stages 0, 3 and 4. Arms: `G` golden retrieval (the oracle of the effort smoke), `A0` baseline (`openai_embeddings`), `A1` the baseline plus the ontology card and scoped search. `A2` (plan cache) and `R1` (raw replay) are named in the script and refused until that code exists.
+
+| file | role |
+|---|---|
+| `strata.py`, `strata.json` | how far a plan cache built from the train tasks could reach each test task: A same step sequence 23, B new sequence from tools seen in train 27, C some tools unseen 7, D base tools only 5, E no tool seen 4; and the 12 contrast tasks, where a train task uses the same tools in another order or with other repeat counts. Computed from gold actions, test tasks included, so it may only split reported results |
+| `run_plan_cache.sh` | `train` (22 tasks) or `test` (66 tasks) for the given arms. The arms of one call run at the same time with the same concurrency, so their latency is measured under the same API load. `TRIALS` defaults to 2; a later call with `TRIALS=4` adds trials 3 and 4 (resume) |
+| `plan_cache_analysis.py` | per arm: pass^k, hold rate, tasks that always pass / always fail / do both, action agreement, cost with and without prompt caching, agent latency (median, p90), required-document recall, searches, excess and missing tools, failure kinds, misapplication on the contrast tasks; pass^1 by stratum; paired bootstrap over tasks for A1-A0, A2-A1, A2-A0, A2-R1. Every definition is in the module docstring |
+| `tests/test_strata.py`, `tests/test_plan_cache_analysis.py` | the strata rules and the shipped file; every metric on synthetic simulations shaped like `results.json` |
+
+```bash
+uv run python -m experiments.tau_knowledge.strata                              # print the strata table; --write rewrites strata.json
+EFFORT=none bash src/experiments/tau_knowledge/run_plan_cache.sh train G A0    # stage 0: 88 sims (22 tasks x 2 trials x 2 arms), billed
+EFFORT=low bash src/experiments/tau_knowledge/run_plan_cache.sh train G        # stage 0, next effort: 44 sims, until G passes 25%
+bash src/experiments/tau_knowledge/run_plan_cache.sh test A0 A1                # stage 3: 264 sims
+TRIALS=4 bash src/experiments/tau_knowledge/run_plan_cache.sh test A0 A1       # stage 4: adds trials 3 and 4
+S=haiku55-none_haiku55-none
+uv run python -m experiments.tau_knowledge.plan_cache_analysis A0=data/simulations/bk_plan_test_A0_$S/results.json A1=data/simulations/bk_plan_test_A1_$S/results.json --out experiment-notes/RESULTS-plan-cache.md
+```
+
+Notes
+- Whatever is chosen or tuned is chosen on the train tasks: the stage 0 smoke runs on them, not on a sample of all tasks, so that no test task is seen before the reported runs.
+- A state-changing call is counted from the saved conversation: a call ran when its result has neither tau2's error flag nor a text starting with `Error` or `Failed` (the banking tools report failure as text). Calls through `call_discoverable_*` count as the tool they name.
+- Gold is taken as written. Replaying it shows two passable tasks whose gold contains calls that fail: train `task_051` (one duplicate request) and test `task_083` (four dispute calls without the tool's required `customer_max_liability_amount`). `task_083` is graded by matching calls, not by the database, so an agent that passes the required argument cannot match its gold; read that task's row with this in mind.
