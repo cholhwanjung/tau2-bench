@@ -322,6 +322,10 @@ try:
     registry.register_agent_factory(create_vehicle_gate_agent, "llm_agent_vehicle_gate")
     registry.register_agent_factory(create_vehicle_context_gate_agent, "llm_agent_vehicle_ctx_gate")
     registry.register_agent_factory(create_vehicle_context_tail_agent, "llm_agent_vehicle_ctx_tail")
+    from experiments.tau_knowledge.agent_factories import create_plan_cache_agent, create_raw_replay_agent
+
+    registry.register_agent_factory(create_plan_cache_agent, "plan_cache_agent")
+    registry.register_agent_factory(create_raw_replay_agent, "raw_replay_agent")
     registry.register_agent_factory(
         create_llm_gt_agent,
         "llm_agent_gt",
