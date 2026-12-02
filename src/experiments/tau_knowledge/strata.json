@@ -1,0 +1,368 @@
+{
+  "description": "Reporting strata of the test tasks, computed from gold actions by strata.py. For splitting reported results only: nothing that is built or tuned may read this file.",
+  "labels": {
+    "A": "same sequence as a train task",
+    "B": "new sequence, every discoverable tool seen in train",
+    "C": "some discoverable tools unseen",
+    "D": "base tools only, new sequence",
+    "E": "no discoverable tool seen"
+  },
+  "tasks": {
+    "task_002": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_003": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_004": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_005": {
+      "stratum": "D",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_006": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_008": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_010": {
+      "stratum": "D",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_014": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_015": {
+      "stratum": "E",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_016": {
+      "stratum": "D",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_017": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_018": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_021"
+      ]
+    },
+    "task_019": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_021"
+      ]
+    },
+    "task_020": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_021"
+      ]
+    },
+    "task_022": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_021"
+      ]
+    },
+    "task_023": {
+      "stratum": "D",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_024": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_025": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_027": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_021"
+      ]
+    },
+    "task_028": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_026"
+      ]
+    },
+    "task_029": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_021"
+      ]
+    },
+    "task_031": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_032": {
+      "stratum": "E",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_033": {
+      "stratum": "E",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_034": {
+      "stratum": "D",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_035": {
+      "stratum": "E",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_037": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_038": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_040": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_041": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_044": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_045": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_047": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_049": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_050": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_053": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_054": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_055": {
+      "stratum": "C",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_056": {
+      "stratum": "C",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_057": {
+      "stratum": "C",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_058": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_059": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_060": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_061": {
+      "stratum": "C",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_062": {
+      "stratum": "C",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_063": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_064": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_065": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_066": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_069": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_070": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_071": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_073": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_072",
+        "task_074"
+      ]
+    },
+    "task_075": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_076": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_083": {
+      "stratum": "C",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_088": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_089": {
+      "stratum": "C",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_091": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_092": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_093": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": [
+        "task_097"
+      ]
+    },
+    "task_095": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": [
+        "task_097"
+      ]
+    },
+    "task_096": {
+      "stratum": "A",
+      "repeats_differ": true,
+      "contrast": [
+        "task_094",
+        "task_097"
+      ]
+    },
+    "task_099": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_100": {
+      "stratum": "B",
+      "repeats_differ": false,
+      "contrast": []
+    },
+    "task_102": {
+      "stratum": "A",
+      "repeats_differ": false,
+      "contrast": [
+        "task_101"
+      ]
+    }
+  }
+}
