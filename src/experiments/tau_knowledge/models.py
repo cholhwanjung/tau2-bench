@@ -11,6 +11,10 @@ mocked transport, see tests/test_models.py:
   - For GPT-5 models litellm drops ``temperature``, so "none" sends no sampling
     or reasoning argument (the models' default is no reasoning) and
     ``reasoning_effort`` goes through unchanged.
+  - Claude caches a prompt prefix only where the request marks it. The Claude
+    presets ask litellm to mark the system prompt (the tools come before it, so
+    they are covered) and the last message, which moves forward every turn.
+    OpenAI caches without being asked.
 A run or a builder changes vendor by changing the preset name. To add a model,
 add a line to PRESETS. Efforts above "high" are left out because the pinned
 litellm rejects them for Claude.
@@ -26,14 +30,19 @@ import json
 import sys
 
 
+CACHE_POINTS = [{"location": "message", "role": "system"}, {"location": "message", "index": -1}]
+
+
 def _claude(effort: str) -> dict:
     if effort == "none":
-        return {"thinking": {"type": "disabled"}, "max_tokens": 8192}
-    return {
-        "thinking": {"type": "adaptive"},
-        "output_config": {"effort": effort},
-        "max_tokens": 16000,
-    }
+        reasoning = {"thinking": {"type": "disabled"}, "max_tokens": 8192}
+    else:
+        reasoning = {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": effort},
+            "max_tokens": 16000,
+        }
+    return {**reasoning, "cache_control_injection_points": CACHE_POINTS}
 
 
 def _gpt5(effort: str) -> dict:
