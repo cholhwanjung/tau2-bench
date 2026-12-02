@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>절차 레코드 표본 대조</title>
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6860; --line: #dcd9d0;
+  --accent: #2f5d50; --pass: #2e7d4f; --fail: #b3402e; --na: #76736b;
+  --mark-cond: #fde9a8; --mark-tool: #cfe3f7; --dim: #f0eee8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171716; --panel: #212120; --ink: #ecebe6; --muted: #a09d94; --line: #3a3936;
+    --accent: #8fc7b3; --pass: #6fbf8f; --fail: #e58a78; --na: #a09d94;
+    --mark-cond: #5c4a10; --mark-tool: #1f3f5e; --dim: #1c1c1b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, "Apple SD Gothic Neo", "Pretendard", system-ui, sans-serif; display: grid; grid-template-rows: auto 1fr; }
+button, select, input, textarea { font: inherit; color: inherit; }
+header { display: flex; gap: 16px; align-items: center; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; font-weight: 650; }
+header .progress { color: var(--muted); font-variant-numeric: tabular-nums; }
+header .spacer { flex: 1; }
+header .saved { color: var(--muted); font-size: 12px; }
+header .saved.warn { color: var(--fail); }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.layout { display: grid; grid-template-columns: 200px 1fr; min-height: 0; }
+nav { overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 6px; }
+nav button { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+nav button:hover { background: var(--dim); }
+nav button.current { background: var(--dim); font-weight: 650; }
+nav .count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+nav .done .count { color: var(--pass); }
+nav .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; }
+.head { padding: 10px 16px 6px; }
+.head h2 { margin: 0; font-size: 16px; }
+.head .id { color: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.hints { display: flex; gap: 6px 14px; flex-wrap: wrap; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.hints b { color: var(--ink); font-weight: 600; }
+.panes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 0 16px; min-height: 0; }
+.pane { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0; }
+.pane h3 { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); font-weight: 600; }
+.pane .body { overflow-y: auto; padding: 10px 12px; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.record { border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; margin-bottom: 14px; }
+.record.unused { border-left-color: var(--line); opacity: .72; }
+.record .tag { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+mark.cond { background: var(--mark-cond); color: inherit; border-radius: 2px; }
+mark.tool { background: var(--mark-tool); color: inherit; border-radius: 2px; }
+.checks { padding: 10px 16px 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; }
+.check { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.check.open { border-color: var(--accent); }
+.check .label { font-weight: 650; }
+.check .cond { color: var(--muted); font-size: 12px; margin: 2px 0 6px; min-height: 2.9em; }
+.verdicts { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.verdicts button { border: 1px solid var(--line); background: none; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.verdicts button[aria-pressed="true"][data-v="pass"] { background: var(--pass); border-color: var(--pass); color: var(--panel); }
+.verdicts button[aria-pressed="true"][data-v="fail"] { background: var(--fail); border-color: var(--fail); color: var(--panel); }
+.verdicts button[aria-pressed="true"][data-v="na"] { background: var(--na); border-color: var(--na); color: var(--panel); }
+.verdicts select, .check input { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 3px 6px; }
+.check input { width: 100%; margin-top: 6px; }
+.docnote { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
+.docnote input { flex: 1; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 8px; }
+dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); max-width: 640px; }
+dialog h2 { margin-top: 0; font-size: 16px; }
+dialog li { margin-bottom: 4px; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav button { width: auto; }
+  nav .title { display: none; }
+  .panes, .checks { grid-template-columns: 1fr; }
+  body { height: auto; }
+  .pane .body { max-height: 60vh; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>절차 레코드 표본 대조</h1>
+  <span class="progress" id="progress"></span>
+  <span class="spacer"></span>
+  <span class="saved" id="saved"></span>
+  <label><input type="checkbox" id="highlight" checked> 조건어·도구 표시</label>
+  <button class="btn" id="help">판정 기준</button>
+  <button class="btn" id="import">불러오기</button>
+  <button class="btn primary" id="export">내보내기</button>
+  <input type="file" id="file" accept="application/json" hidden>
+</header>
+<div class="layout">
+  <nav id="nav"></nav>
+  <main>
+    <section class="head">
+      <div class="id" id="doc-id"></div>
+      <h2 id="doc-title"></h2>
+      <div class="hints" id="hints"></div>
+    </section>
+    <section class="panes">
+      <article class="pane"><h3>원문</h3><div class="body"><pre id="source"></pre></div></article>
+      <article class="pane"><h3>추출한 레코드 (Procedure와 Tool만 온톨로지에 들어간다)</h3><div class="body" id="records"></div></article>
+    </section>
+    <section class="checks" id="checks"></section>
+  </main>
+</div>
+<dialog id="guide">
+  <h2>판정 기준</h2>
+  <ul>
+    <li>문서 하나에서 나온 레코드 전부를 원문과 비교한다. 원문만 보고 판정한다.</li>
+    <li>점검마다 통과, 실패, 해당 없음 가운데 하나를 고른다. 실패에는 이유를 단다: 틀림(원문과 다르다), 빠짐(원문에 있는데 레코드에 없다), 지어냄(원문에 없는데 레코드에 있다).</li>
+    <li>해당 없음은 두 경우다. 발견형 도구를 적지 않은 문서의 호출자와 잠금 해제(미리 채워 두었다), 절차가 없는 문서의 순서·전제·예외.</li>
+    <li>호출자와 잠금 해제는 발견형 도구(문서에서 찾아 잠금 해제하는 도구, 파란 표시)만 본다. 상담원이 처음부터 가진 기본 도구의 Tool 레코드는 온톨로지에 들어가지 않으므로 이 두 점검의 대상이 아니다.</li>
+    <li>Product와 Other 레코드는 온톨로지에 들어가지 않는다. 원문의 절차가 Other에만 들어가 있으면 절차 유무는 실패다.</li>
+    <li>정확도는 통과 ÷ (통과 + 실패)이고 기준은 90%다. 이 화면은 정확도를 보여 주지 않는다. 내보낸 파일을 채점 스크립트에 넣어 계산한다.</li>
+    <li>판정은 이 브라우저에 자동 저장된다. 끝나면 내보내기를 눌러 파일로 저장한다. 중간에 내보낸 파일은 불러오기로 이어서 쓸 수 있다.</li>
+  </ul>
+  <form method="dialog"><button class="btn primary">닫기</button></form>
+</dialog>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const KEY = "ontology-audit:" + DATA.meta.key;
+const VERDICTS = [["pass", "통과"], ["fail", "실패"], ["na", "해당 없음"]];
+const REASONS = [["wrong", "틀림"], ["missing", "빠짐"], ["invented", "지어냄"]];
+const $ = (id) => document.getElementById(id);
+let state = { judgments: {}, notes: {}, seconds: {}, current: 0 };
+let storageWorks = true;
+
+function fresh() {
+  const s = { judgments: {}, notes: {}, seconds: {}, current: 0 };
+  for (const doc of DATA.documents) {
+    s.judgments[doc.id] = {};
+    for (const id of doc.prefilled_na) s.judgments[doc.id][id] = { verdict: "na", reason: "", note: "", prefilled: true };
+  }
+  return s;
+}
+function load() {
+  state = fresh();
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (saved) merge(saved);
+  } catch (e) { storageWorks = false; }
+}
+function merge(saved) {
+  for (const doc of DATA.documents) {
+    Object.assign(state.judgments[doc.id], (saved.judgments || {})[doc.id] || {});
+    if ((saved.notes || {})[doc.id]) state.notes[doc.id] = saved.notes[doc.id];
+    if ((saved.seconds || {})[doc.id]) state.seconds[doc.id] = saved.seconds[doc.id];
+  }
+  if (Number.isInteger(saved.current) && saved.current < DATA.documents.length) state.current = saved.current;
+}
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    $("saved").textContent = "자동 저장 " + new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+    $("saved").className = "saved";
+  } catch (e) { storageWorks = false; }
+  if (!storageWorks) {
+    $("saved").textContent = "이 브라우저에는 자동 저장이 되지 않는다. 내보내기로 저장할 것";
+    $("saved").className = "saved warn";
+  }
+}
+function judged(docId) {
+  return DATA.checks.filter((c) => (state.judgments[docId][c.id] || {}).verdict).length;
+}
+function escapeHtml(text) {
+  return text.replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]));
+}
+function marked(text) {
+  let html = escapeHtml(text);
+  if (!$("highlight").checked) return html;
+  const tools = DATA.meta.tools.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  html = html.replace(new RegExp("(?<![A-Za-z0-9_])(" + tools + ")(?![A-Za-z0-9_])", "g"), '<mark class="tool">$1</mark>');
+  const words = DATA.meta.condition_words.join("|");
+  return html.replace(new RegExp("\\b(" + words + ")\\b(?![^<]*>)", "gi"), '<mark class="cond">$1</mark>');
+}
+function renderNav() {
+  $("nav").innerHTML = "";
+  DATA.documents.forEach((doc, i) => {
+    const b = document.createElement("button");
+    const n = judged(doc.id);
+    b.className = (i === state.current ? "current " : "") + (n === DATA.checks.length ? "done" : "");
+    b.innerHTML = `<span>${i + 1}</span><span class="title">${escapeHtml(doc.title)}</span><span class="count">${n}/${DATA.checks.length}</span>`;
+    b.onclick = () => { state.current = i; save(); render(); };
+    $("nav").appendChild(b);
+  });
+  const total = DATA.documents.length * DATA.checks.length;
+  const done = DATA.documents.reduce((sum, d) => sum + judged(d.id), 0);
+  const docsDone = DATA.documents.filter((d) => judged(d.id) === DATA.checks.length).length;
+  $("progress").textContent = `판정 ${done} / ${total} · 문서 ${docsDone} / ${DATA.documents.length}` + (done === total ? " · 끝났다. 내보내기를 누를 것" : "");
+}
+function renderChecks(doc) {
+  const box = $("checks");
+  box.innerHTML = "";
+  for (const check of DATA.checks) {
+    const j = state.judgments[doc.id][check.id] || { verdict: "", reason: "", note: "" };
+    const el = document.createElement("div");
+    el.className = "check" + (j.verdict ? "" : " open");
+    el.innerHTML = `<div class="label">${check.label}</div><div class="cond">${check.pass}</div><div class="verdicts"></div>`;
+    const row = el.querySelector(".verdicts");
+    for (const [value, text] of VERDICTS) {
+      const b = document.createElement("button");
+      b.textContent = text; b.dataset.v = value; b.setAttribute("aria-pressed", String(j.verdict === value));
+      b.onclick = () => {
+        const next = j.verdict === value ? "" : value;
+        state.judgments[doc.id][check.id] = { verdict: next, reason: next === "fail" ? j.reason : "", note: j.note || "" };
+        save(); renderChecks(doc); renderNav();
+      };
+      row.appendChild(b);
+    }
+    if (j.verdict === "fail") {
+      const select = document.createElement("select");
+      select.innerHTML = '<option value="">이유</option>' + REASONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+      select.value = j.reason || "";
+      select.onchange = () => { state.judgments[doc.id][check.id].reason = select.value; save(); };
+      row.appendChild(select);
+    }
+    if (j.verdict) {
+      const note = document.createElement("input");
+      note.placeholder = "메모 (무엇이 어떻게 다른지)"; note.value = j.note || "";
+      note.oninput = () => { state.judgments[doc.id][check.id].note = note.value; save(); };
+      el.appendChild(note);
+    }
+    box.appendChild(el);
+  }
+  const foot = document.createElement("div");
+  foot.className = "docnote";
+  foot.innerHTML = '<button class="btn" id="prev">이전</button><input id="docnote" placeholder="문서 메모"><button class="btn primary" id="next">다음</button>';
+  box.appendChild(foot);
+  $("docnote").value = state.notes[doc.id] || "";
+  $("docnote").oninput = () => { state.notes[doc.id] = $("docnote").value; save(); };
+  $("prev").onclick = () => { state.current = Math.max(0, state.current - 1); save(); render(); };
+  $("next").onclick = () => { state.current = Math.min(DATA.documents.length - 1, state.current + 1); save(); render(); };
+}
+function render() {
+  const doc = DATA.documents[state.current];
+  $("doc-id").textContent = `${state.current + 1} / ${DATA.documents.length} · ${doc.id}`;
+  $("doc-title").textContent = doc.title;
+  const hints = [];
+  hints.push(doc.tools.length ? `<span>규칙이 찾은 발견형 도구 <b>${doc.tools.length}</b>개</span>` : "<span>발견형 도구 없음: 호출자와 잠금 해제는 <b>해당 없음</b>으로 채워 두었다</span>");
+  const fewer = Object.entries(doc.fewer_condition_words).map(([w, c]) => `${w} ${c[0]}→${c[1]}`).join(", ");
+  if (fewer) hints.push(`<span>레코드에 덜 나오는 조건어(원문→레코드): <b>${fewer}</b></span>`);
+  hints.push(`<span>Product·Other 레코드 ${doc.records.filter((r) => r.type !== "Procedure" && r.type !== "Tool").length}개, Procedure ${doc.records.filter((r) => r.type === "Procedure").length}개, Tool ${doc.records.filter((r) => r.type === "Tool").length}개</span>`);
+  $("hints").innerHTML = hints.join("");
+  $("source").innerHTML = marked(doc.content);
+  $("records").innerHTML = doc.records.map((r) => {
+    const used = r.type === "Procedure" || r.type === "Tool";
+    return `<div class="record${used ? "" : " unused"}"><div class="tag">${r.type}${used ? "" : " · 온톨로지에 들어가지 않음"}</div><pre>${marked(r.text)}</pre></div>`;
+  }).join("") || "<p>레코드가 없다.</p>";
+  document.querySelectorAll(".pane .body").forEach((el) => { el.scrollTop = 0; });
+  renderChecks(doc);
+  renderNav();
+}
+function exported() {
+  return { meta: { ...DATA.meta, exported_at: new Date().toISOString() }, judgments: state.judgments, notes: state.notes, seconds: state.seconds };
+}
+$("export").onclick = () => {
+  const blob = new Blob([JSON.stringify(exported(), null, 1)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `ontology_audit_judgments_${DATA.meta.sample}.json`; a.click();
+  URL.revokeObjectURL(a.href);
+};
+$("import").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  try {
+    const saved = JSON.parse(await file.text());
+    if ((saved.meta || {}).key !== DATA.meta.key) { alert("이 대조표의 파일이 아니다."); return; }
+    merge(saved); save(); render();
+  } catch (e) { alert("파일을 읽지 못했다."); }
+  $("file").value = "";
+};
+$("help").onclick = () => $("guide").showModal();
+$("highlight").onchange = render;
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  const id = DATA.documents[state.current].id;
+  state.seconds[id] = (state.seconds[id] || 0) + 5;
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { storageWorks = false; }
+}, 5000);
+window.addEventListener("beforeunload", (event) => { if (!storageWorks) event.preventDefault(); });
+load(); save(); render();
+</script>
+</body>
+</html>
