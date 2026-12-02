@@ -235,3 +235,6 @@ experiment-notes/
 /PLAN-*.md
 /NIGHT-LOG-*.md
 /CLAUDE.md
+
+# banking_knowledge ontology built by experiments/tau_knowledge (extracted records, ontology.json, checks): generated, local only
+data/tau2/domains/banking_knowledge/ontology/
