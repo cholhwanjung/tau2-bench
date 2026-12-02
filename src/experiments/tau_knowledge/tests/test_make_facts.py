@@ -64,6 +64,57 @@ def test_title_corpus_keeps_ids_and_prepends_title(tmp_path):
     assert out["content"] == title_content({"title": "Card X: Fees", "content": "Annual fee $95."}) == "# Card X: Fees\n\nAnnual fee $95."
 
 
+def test_default_extractor_sends_a_claude_request(monkeypatch, tmp_path):
+    """call_llm with the default model against a mocked transport: no key, no network."""
+    import json
+
+    import httpx
+    import litellm
+    from litellm.llms.custom_httpx.http_handler import HTTPHandler
+
+    from experiments.tau_knowledge import make_facts
+
+    sent = []
+
+    def anthropic_api(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": sent[-1]["model"],
+                "content": [
+                    {"type": "thinking", "thinking": "", "signature": "sig"},
+                    {"type": "text", "text": "### Other\n- ok"},
+                ],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1000, "output_tokens": 100},
+            },
+        )
+
+    client = HTTPHandler()
+    client.client = httpx.Client(transport=httpx.MockTransport(anthropic_api))
+    real_completion = litellm.completion
+    monkeypatch.setattr(
+        litellm, "completion", lambda **kw: real_completion(client=client, api_key="test", **kw)
+    )
+    monkeypatch.setattr(make_facts, "CACHE_DIR", tmp_path)
+
+    rec = make_facts.call_llm(make_facts.DEFAULT_MODEL, "schema", "document", "key")
+
+    body = sent[-1]
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["thinking"] == {"type": "adaptive"}
+    assert body["output_config"] == {"effort": "low"}
+    assert "temperature" not in body
+    assert "schema" in json.dumps(body["system"])  # the system message became Anthropic's system field
+    assert rec["content"] == "### Other\n- ok"  # the text block, not the thinking block
+    assert rec["cost"] > 0  # litellm knows the model's price, so the manifest cost is real
+
+
 def test_required_doc_ids_exist_in_corpus():
     from experiments.tau_knowledge.make_facts import required_doc_ids
     from tau2.domains.banking_knowledge.utils import KNOWLEDGE_DOCUMENTS_DIR

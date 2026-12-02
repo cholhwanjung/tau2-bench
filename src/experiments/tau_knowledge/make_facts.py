@@ -39,7 +39,7 @@ from tau2.utils.utils import DATA_DIR
 SCHEMA_PATH = Path(__file__).with_name("schema.md")
 DEFAULT_OUT = KNOWLEDGE_DATA_DIR / "documents_facts"
 CACHE_DIR = DATA_DIR / ".facts_cache"
-DEFAULT_MODEL = "gpt-5.4"
+DEFAULT_MODEL = "sonnet55"
 
 TOOL_RE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_\d{4}\b")
 NUM_RE = re.compile(r"\d+(?:[.,:/]\d+)*%?")
