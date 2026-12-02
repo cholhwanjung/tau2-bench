@@ -411,6 +411,9 @@ class RetrievalVariant:
     # Directory of document JSON files to load instead of the domain default.
     # Same ids/titles, different content -> swaps the corpus the agent sees.
     documents_dir: Optional[Path] = None
+    # Directory with an ontology.json built by experiments.tau_knowledge.ontology:
+    # its card is appended to the policy and KB_search is scoped by it.
+    ontology_dir: Optional[Path] = None
 
 
 def all_tools_variant(
@@ -652,6 +655,7 @@ def resolve_variant(
     case_sensitive: Optional[bool] = None,
     reranker_min_score: Optional[int] = None,
     documents_dir: Optional[str | Path] = None,
+    ontology_dir: Optional[str | Path] = None,
     **_extra: Any,
 ) -> RetrievalVariant:
     """Look up a variant by name and apply optional overrides.
@@ -661,8 +665,12 @@ def resolve_variant(
     ``documents_dir`` makes the environment load the knowledge base from that
     directory instead of the domain default (same variant, different corpus).
 
+    ``ontology_dir`` adds the ontology card to the policy and scopes KB_search
+    by the ontology in that directory (experiments.tau_knowledge.ontology_retrieval).
+
     Raises:
-        ValueError: If the variant name is not found.
+        ValueError: If the variant name is not found, or ``ontology_dir`` is
+            given for a variant without a KB_search tool.
     """
     canonical_name = RETRIEVAL_VARIANT_ALIASES.get(name, name)
     if canonical_name not in RETRIEVAL_VARIANTS:
@@ -693,6 +701,12 @@ def resolve_variant(
         variant.kb_search_dense.reranker_min_score = reranker_min_score
     if documents_dir is not None:
         variant.documents_dir = Path(documents_dir)
+    if ontology_dir is not None:
+        if variant.kb_search is None:
+            raise ValueError(
+                f"ontology_dir needs a variant with a KB_search tool, not {variant.name!r}"
+            )
+        variant.ontology_dir = Path(ontology_dir)
 
     return variant
 
@@ -732,6 +746,15 @@ def _create_kb_pipeline(
         )
     else:
         raise ValueError(f"Unknown pipeline type: {spec.type!r}")
+
+
+def _scope_by_ontology(variant: RetrievalVariant, kb_pipeline: Any) -> Any:
+    """Wrap the KB_search pipeline when the variant carries an ontology."""
+    if variant.ontology_dir is None:
+        return kb_pipeline
+    from experiments.tau_knowledge.ontology_retrieval import ScopedPipeline
+
+    return ScopedPipeline(kb_pipeline, variant.ontology_dir)
 
 
 def _create_grep_pipeline(
@@ -783,11 +806,13 @@ def build_tools(
 
     if has_kb and has_grep:
         kb_pipeline = _create_kb_pipeline(variant.kb_search, knowledge_base)
+        kb_pipeline = _scope_by_ontology(variant, kb_pipeline)
         grep_pipeline = _create_grep_pipeline(variant.grep, knowledge_base)
         return KnowledgeToolsWithKBSearchAndGrep(db, kb_pipeline, grep_pipeline)
 
     if has_kb:
         kb_pipeline = _create_kb_pipeline(variant.kb_search, knowledge_base)
+        kb_pipeline = _scope_by_ontology(variant, kb_pipeline)
         return KnowledgeToolsWithKBSearch(db, kb_pipeline)
 
     if has_grep:
@@ -818,6 +843,11 @@ def build_policy(
     if variant.kb_search_bm25 is not None and variant.kb_search_dense is not None:
         dense_block = format_all_tools_dense_instructions(variant)
         policy = policy.replace("{{all_tools_dense_instructions}}", dense_block)
+
+    if variant.ontology_dir is not None:
+        from experiments.tau_knowledge.ontology_retrieval import card, load
+
+        policy = f"{policy.rstrip()}\n\n{card(load(variant.ontology_dir))}\n"
 
     if not policy or not policy.strip():
         raise ValueError(
