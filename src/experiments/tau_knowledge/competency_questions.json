@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "status": "Written and frozen before the ontology was built. A change to this file starts a new ontology version; the ontology records this file's sha256.",
+  "method": {
+    "requirements": "ontology requirements specification with competency questions (NeOn methodology; Gruninger and Fox)",
+    "question_types": "scoping and validating questions (Keet and Khan, arXiv 2412.13688)",
+    "conceptualisation": "no class or relation that no question needs (eXtreme Design)",
+    "construction": "re-engineering of a non-ontological resource (NeOn): rules over document ids, titles and tool names build the backbone; a language model fills the slots of procedure records and nothing else",
+    "verification": "every question becomes a check; no language model takes part in verification"
+  },
+  "requirements": {
+    "purpose": "Give a customer-service agent the knowledge it needs to handle a request as types and relations, and serve as the key of a plan cache.",
+    "scope": "The 698 documents of the banking_knowledge knowledge base. Per-customer account data is out of scope.",
+    "users": [
+      "the agent (ontology card in the system prompt, ontology-scoped search)",
+      "the resolver that maps a conversation to procedures",
+      "the plan-fragment builder (tool to procedure links, preconditions, exceptions)"
+    ],
+    "constraints": [
+      "built from the knowledge documents only; no task file is read",
+      "every node and every slot cites the document it comes from",
+      "the original document text is always delivered with it, never replaced",
+      "the ontology card names no tool"
+    ],
+    "material_the_questions_were_written_from": [
+      "the agent policy prompt",
+      "the tool definitions",
+      "the knowledge documents",
+      "the 22 train tasks of split.json"
+    ]
+  },
+  "competency_questions": [
+    {
+      "id": "Q1",
+      "about": "request",
+      "question": "Which procedures apply to this customer request?",
+      "type": "scoping",
+      "checks": [
+        {"id": "Q1.resolver", "method": "resolver", "pass": "reported: precision and recall of the resolver on conversations of the train tasks (stage 2); no threshold"}
+      ]
+    },
+    {
+      "id": "Q2",
+      "about": "procedure",
+      "question": "Which tools does this procedure use, and in what order?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q2.tools", "method": "exhaustive", "unit": "candidate procedure document", "pass": "every tool name found in the document appears in the records extracted from it, and the records name no tool that the document does not name"},
+        {"id": "Q2.order", "method": "audit"}
+      ]
+    },
+    {
+      "id": "Q3",
+      "about": "procedure",
+      "question": "Who calls each tool: the agent, or the customer after the agent gives it to them?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q3.caller", "method": "audit"}
+      ]
+    },
+    {
+      "id": "Q4",
+      "about": "procedure",
+      "question": "What must be true before each step?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q4.preconditions", "method": "audit"}
+      ]
+    },
+    {
+      "id": "Q5",
+      "about": "procedure",
+      "question": "When does the procedure not apply, and when is the customer transferred?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q5.exceptions", "method": "audit"}
+      ]
+    },
+    {
+      "id": "Q6",
+      "about": "procedure",
+      "question": "Which product family does the procedure belong to?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q6.family", "method": "exhaustive", "unit": "procedure", "pass": "the procedure has exactly one family, it is the family of its source document, and that family lists the procedure"}
+      ]
+    },
+    {
+      "id": "Q7",
+      "about": "tool",
+      "question": "Which documents define the tool, and does it have to be unlocked before use?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q7.documents", "method": "exhaustive", "unit": "tool", "pass": "the tool lists at least one document and exactly the documents whose text contains its name"},
+        {"id": "Q7.unlock", "method": "audit"}
+      ]
+    },
+    {
+      "id": "Q8",
+      "about": "product",
+      "question": "Which family does the product belong to, and which documents describe it?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q8.product", "method": "exhaustive", "unit": "product", "pass": "the product has exactly one family and at least one document, and every document it lists is in that family and carries the product name in its title"}
+      ]
+    },
+    {
+      "id": "Q9",
+      "about": "family",
+      "question": "Which products and procedures does the family have?",
+      "type": "scoping",
+      "checks": [
+        {"id": "Q9.members", "method": "exhaustive", "unit": "family", "pass": "the family lists exactly the products and the procedures whose family it is"},
+        {"id": "Q9.procedure_present", "method": "audit"}
+      ]
+    },
+    {
+      "id": "Q10",
+      "about": "document",
+      "question": "Which entities does the document describe?",
+      "type": "validating",
+      "checks": [
+        {"id": "Q10.links", "method": "exhaustive", "unit": "document", "pass": "the document has exactly one family, and the products, procedures and tools it lists are exactly those that list it; the share of documents linked to no product, procedure or tool is reported"}
+      ]
+    }
+  ],
+  "record_checks": [
+    {"id": "tokens", "unit": "candidate procedure document", "pass": "every tool name and every number of the document appears in its records (make_facts.validate_facts)"},
+    {"id": "condition_words", "unit": "candidate procedure document", "pass": "reported: negation and condition words of the document that are missing from its records; no threshold", "words": ["not", "never", "no", "cannot", "unless", "only", "except", "without", "must", "before", "after", "if"]}
+  ],
+  "audit": {
+    "who": "a person; no language model judges",
+    "unit": "candidate procedure document, with every record extracted from it",
+    "sample": {
+      "population": "the candidate procedure documents, ids sorted",
+      "shuffle_seed": 0,
+      "first": 30,
+      "reserve": "the remaining documents, in shuffled order"
+    },
+    "checks": [
+      {"id": "Q9.procedure_present", "label": "procedure present", "pass": "every procedure the document describes is covered by a Procedure record, and no record describes a procedure the document does not; a document without a procedure has no Procedure record"},
+      {"id": "Q2.order", "label": "step order", "pass": "the steps of the records are in the document's order, with no step missing and none added"},
+      {"id": "Q3.caller", "label": "caller", "pass": "for each tool the records say what the document says: called by the agent, or given to the customer to run"},
+      {"id": "Q4.preconditions", "label": "preconditions", "pass": "every condition the document requires before acting is in the records, and no condition is added"},
+      {"id": "Q5.exceptions", "label": "exceptions and transfers", "pass": "every case in which the procedure does not apply or the customer is transferred is in the records, and no negation is flipped"},
+      {"id": "Q7.unlock", "label": "unlock", "pass": "for each tool the records say what the document says about unlocking it first, and 'not stated' when the document does not say"}
+    ],
+    "judgments": ["pass", "fail", "not applicable"],
+    "fail_reasons": ["wrong", "missing", "invented"],
+    "not_applicable": "caller and unlock for a document that names no tool; step order, preconditions and exceptions for a document without a procedure",
+    "accuracy": "pass / (pass + fail), over all judged checks; also reported per check",
+    "threshold": 0.9,
+    "on_pass": "the version is frozen; the errors found are listed and the records are not edited by hand",
+    "on_miss": "the extraction prompt or the rules are fixed, every document is extracted again and the reserve documents are audited; a second miss stops the build",
+    "when": "before any agent run; judged from the document text alone, without task files"
+  }
+}
