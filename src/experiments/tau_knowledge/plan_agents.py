@@ -5,6 +5,8 @@
                      the cache holds for them, and that were not shown yet, are appended to that utterance in
                      the agent's own history. The customer never sees them. A miss adds nothing, and the agent
                      then acts as in arm A1. History only grows, so the cached prompt prefix stays valid.
+                     The common steps come with the first fragment shown; with a cache built with the switch
+                     common_steps_always (plan_cache.SWITCHES) they come at the first utterance, hit or miss.
   raw_replay_agent   control R1. At the first customer utterance the passing train conversation whose first
                      utterance is the most similar (embedding) is appended the same way, values included.
 
@@ -145,6 +147,12 @@ class PlanCacheAgent(AppendingAgent):
         resolved, reply = self.resolver(state.transcript)
         hits, kind = plan_cache.lookup(self.plans, resolved)
         new = [pid for pid in hits if pid not in state.shown]
+        if "common_steps_always" in self.plans["meta"].get("switches", ()):  # cache v2: the common steps at the first utterance
+            first = sum(line.startswith("customer: ") for line in state.transcript) == 1
+            common = first and bool(self.plans["common"]["steps"])
+            block = plan_cache.render(self.plans, new, common=common) if new or common else None
+            state.shown.extend(new)
+            return block, {"resolved": resolved, "hit": kind, "shown": new, "common": common, **call_record(reply)}
         block = plan_cache.render(self.plans, new, common=not state.shown) if new else None
         state.shown.extend(new)
         return block, {"resolved": resolved, "hit": kind, "shown": new, **call_record(reply)}
