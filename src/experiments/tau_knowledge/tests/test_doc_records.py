@@ -1,4 +1,4 @@
-"""The document records (doc_records.py): which documents are asked about, how an answer is checked, and the cache built from the records."""
+"""The document records (doc_records.py): which documents are asked about and how an answer is checked."""
 
 import json
 from pathlib import Path
@@ -61,21 +61,6 @@ def test_a_value_needs_a_sentence_of_the_document_behind_it():
     assert doc_records.problems(titled, dispute, TOOLS) == []  # the title is part of what the writer was shown
     changed = {**criteria, "evidence": {"applies_to": "Verify the client.", "variant": "", "when": "If fraud is suspected, do not proceed"}}
     assert doc_records.problems(changed, dispute, TOOLS) == ["evidence.applies_to is not copied exactly from the document"]
-
-
-def test_the_cache_lists_for_each_tool_its_documents_with_relation_variant_and_condition():
-    records = {
-        "b_002": {**STEP, "variant": "savings account"},
-        "a_001": {**STEP, "variant": "checking account"},
-        "c_003": {"role": "criteria", "home_of": [], "applies_to": ["file_dispute_1234", "log_verification"], "variant": None, "when": "the card is closed", "evidence": NO_QUOTES},
-    }
-    cache = doc_records.entries(records)
-    assert cache["file_dispute_1234"] == [
-        {"document": "a_001", "relation": "home", "variant": "checking account", "when": "always"},
-        {"document": "b_002", "relation": "home", "variant": "savings account", "when": "always"},
-        {"document": "c_003", "relation": "applies", "variant": None, "when": "the card is closed"},
-    ]
-    assert cache["log_verification"] == [{"document": "c_003", "relation": "applies", "variant": None, "when": "the card is closed"}]
 
 
 def test_no_task_file_is_read():

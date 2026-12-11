@@ -143,20 +143,15 @@ def format_full_knowledge_base(knowledge_base: KnowledgeBase) -> str:
 
 
 def get_or_create_docs(knowledge_base: KnowledgeBase) -> List[Dict[str, Any]]:
-    """Get documents from the knowledge base for indexing (cached).
+    """Get documents from the knowledge base for indexing (cached)."""
+    cached_docs = get_cached_docs()
+    if cached_docs is not None:
+        return cached_docs
 
-    The in-process cache is reused only when it holds exactly this knowledge
-    base's documents, so a knowledge base loaded from a different directory
-    (e.g. a rewritten corpus) is never served another corpus' documents.
-    """
     docs = [
         {"id": doc.id, "text": doc.content, "title": doc.title}
         for doc in knowledge_base.documents.values()
     ]
-    cached_docs = get_cached_docs()
-    if cached_docs is not None and cached_docs == docs:
-        return cached_docs
-
     set_cached_docs(docs)
     return docs
 
@@ -408,18 +403,9 @@ class RetrievalVariant:
     grep: Optional[GrepSpec] = None  # None -> no grep tool
     shell: Optional[ShellSpec] = None  # None -> no shell tool
     supports_top_k: bool = False
-    # Directory of document JSON files to load instead of the domain default.
-    # Same ids/titles, different content -> swaps the corpus the agent sees.
-    documents_dir: Optional[Path] = None
     # Directory with an ontology.json built by experiments.tau_knowledge.ontology:
     # its card is appended to the policy and KB_search is scoped by it.
     ontology_dir: Optional[Path] = None
-    # With ontology_dir: how KB_search shows what it returns ("pointer", "top3",
-    # "records"; experiments.tau_knowledge.result_formats). None -> full text.
-    result_format: Optional[str] = None
-    # With result_format: characters of document text a conversation receives
-    # in full before the format applies. None -> from the first search.
-    full_text_budget: Optional[int] = None
 
 
 def all_tools_variant(
@@ -660,33 +646,19 @@ def resolve_variant(
     grep_top_k: Optional[int] = None,
     case_sensitive: Optional[bool] = None,
     reranker_min_score: Optional[int] = None,
-    documents_dir: Optional[str | Path] = None,
     ontology_dir: Optional[str | Path] = None,
-    result_format: Optional[str] = None,
-    full_text_budget: Optional[int] = None,
     **_extra: Any,
 ) -> RetrievalVariant:
     """Look up a variant by name and apply optional overrides.
 
     Creates a copy of the registered variant so the original is not mutated.
 
-    ``documents_dir`` makes the environment load the knowledge base from that
-    directory instead of the domain default (same variant, different corpus).
-
     ``ontology_dir`` adds the ontology card to the policy and scopes KB_search
     by the ontology in that directory (experiments.tau_knowledge.ontology_retrieval).
 
-    ``result_format`` makes that scoped KB_search show less text per search and,
-    for the formats that list documents without their text, adds the KB_open
-    tool (experiments.tau_knowledge.result_formats); a format may also add a
-    section to the policy. ``full_text_budget`` delays the format until the
-    conversation has received that many characters.
-
     Raises:
-        ValueError: If the variant name is not found, ``ontology_dir`` is
-            given for a variant without a KB_search tool, ``result_format``
-            is given without ``ontology_dir`` or for a variant with grep, or
-            ``full_text_budget`` is given without ``result_format``.
+        ValueError: If the variant name is not found, or ``ontology_dir`` is
+            given for a variant without a KB_search tool.
     """
     canonical_name = RETRIEVAL_VARIANT_ALIASES.get(name, name)
     if canonical_name not in RETRIEVAL_VARIANTS:
@@ -715,25 +687,12 @@ def resolve_variant(
         variant.kb_search_bm25.reranker_min_score = reranker_min_score
     if reranker_min_score is not None and variant.kb_search_dense is not None:
         variant.kb_search_dense.reranker_min_score = reranker_min_score
-    if documents_dir is not None:
-        variant.documents_dir = Path(documents_dir)
     if ontology_dir is not None:
         if variant.kb_search is None:
             raise ValueError(
                 f"ontology_dir needs a variant with a KB_search tool, not {variant.name!r}"
             )
         variant.ontology_dir = Path(ontology_dir)
-    if result_format is not None:
-        if variant.ontology_dir is None or variant.grep is not None:
-            raise ValueError(
-                "result_format needs ontology_dir and a variant whose only "
-                f"retrieval tool is KB_search, not {variant.name!r}"
-            )
-        variant.result_format = result_format
-    if full_text_budget is not None:
-        if variant.result_format is None:
-            raise ValueError("full_text_budget delays a result_format: give one")
-        variant.full_text_budget = full_text_budget
 
     return variant
 
@@ -779,15 +738,6 @@ def _scope_by_ontology(variant: RetrievalVariant, kb_pipeline: Any) -> Any:
     """Wrap the KB_search pipeline when the variant carries an ontology."""
     if variant.ontology_dir is None:
         return kb_pipeline
-    if variant.result_format is not None:
-        from experiments.tau_knowledge.result_formats import FormattedPipeline
-
-        return FormattedPipeline(
-            kb_pipeline,
-            variant.ontology_dir,
-            variant.result_format,
-            variant.full_text_budget,
-        )
     from experiments.tau_knowledge.ontology_retrieval import ScopedPipeline
 
     return ScopedPipeline(kb_pipeline, variant.ontology_dir)
@@ -849,10 +799,6 @@ def build_tools(
     if has_kb:
         kb_pipeline = _create_kb_pipeline(variant.kb_search, knowledge_base)
         kb_pipeline = _scope_by_ontology(variant, kb_pipeline)
-        if variant.result_format is not None:
-            from experiments.tau_knowledge.result_formats import toolkit_class
-
-            return toolkit_class(variant.result_format)(db, kb_pipeline)
         return KnowledgeToolsWithKBSearch(db, kb_pipeline)
 
     if has_grep:
@@ -888,13 +834,6 @@ def build_policy(
         from experiments.tau_knowledge.ontology_retrieval import card, load
 
         policy = f"{policy.rstrip()}\n\n{card(load(variant.ontology_dir))}\n"
-
-    if variant.result_format is not None:
-        from experiments.tau_knowledge.result_formats import policy_section
-
-        section = policy_section(variant.result_format)
-        if section:
-            policy = f"{policy.rstrip()}\n\n{section}\n"
 
     if not policy or not policy.strip():
         raise ValueError(

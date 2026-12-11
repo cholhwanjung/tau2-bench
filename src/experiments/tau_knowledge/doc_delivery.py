@@ -4,61 +4,50 @@ Retrieval caching gives the agent the procedure documents of the steps a convers
 makes them necessary, in place of a search. doc_records.py says for which tools (steps) each procedure-side
 document has to be read. This module chooses the steps at run time. At every customer utterance one small-model
 call reads the conversation and returns only what is new: steps the request now needs, the kind of a step that has
-several instruction documents, and conditions that now hold, each with a phrase copied from the customer's words
-or from a result of the agent's tools. Code checks the phrase, keeps what is selected and turns it into documents:
+several instruction documents, the cases of a step that now apply and question entries, each with a phrase copied
+from the customer's words or from a result of the agent's tools. Code checks the phrase, keeps what is selected and
+turns it into documents.
 
-  a step        its instruction document (for a step with several, the one of the selected kind, and none while
-                the kind is unknown) and the documents that always govern its use
-  a condition   the documents that govern a selected step under that condition
-
-Two catalogs. "full" is the first design: every step with a document, look-ups included, and the conditions.
-"request" asks only for the request key: the steps a customer asks for (look-ups and conditions are left out and
-are meant to come from links between steps); "request-all" also lists the tools of the environment that have no
-document, so that a request for one of them is not put on a neighbour. `lines` writes, per step, when it is the
-right step and when it is not, from its documents; `replay --lines` shows them in the catalog.
-
-`replay --read-ahead` adds a second call for every step the classifier newly selects: it reads the step's instruction
-documents with the conversation and says what else this customer's case needs (further kinds of the step, look-ups,
-other steps, criteria and notices). What goes with a step depends on the case, so a fixed list per step does not hold it.
+The catalog the classifier reads holds the request key: the steps a customer asks for. Every tool of the
+environment that is not a look-up is listed, the ones without a document too, so that a request for one of them is
+not put on a neighbour; look-ups are not chosen, they come with their steps. A step's line says when it is the
+right step and when it is not (`lines` writes this from its documents). Under it stand its kinds and its cases
+(`cases`, billed, one call per step, groups the documents that govern a step only in some situations into named
+cases; the classifier selects them like kinds and the rows carry them as [step, case name]). The criteria and
+notice documents no request step links to are listed as question entries, for requests that are questions, with
+their lines of when.json. `deps` (billed, --parts calls that all see every document) writes which documents each
+document relies on, with a quote from both.
 
 usage:
-  uv run python -m experiments.tau_knowledge.doc_delivery replay RESULTS.json --out FILE [--catalog full|request|request-all]
-      [--lines FILE] [--effort none|low] [--cases FILE] [--questions] [--examples FILE] [--deps FILE] [--read-ahead]
-      [--workers 8] [--limit N]
+  uv run python -m experiments.tau_knowledge.doc_delivery replay RESULTS.json --out FILE --examples FILE
+      [--lines FILE] [--cases FILE] [--deps FILE] [--effort low|none] [--workers 8] [--limit N]
   uv run python -m experiments.tau_knowledge.doc_delivery lines [--out FILE] [--model sonnet55]
   uv run python -m experiments.tau_knowledge.doc_delivery cases [--out FILE] [--model sonnet55]
   uv run python -m experiments.tau_knowledge.doc_delivery deps [--out FILE] [--model sonnet55] [--parts 4]
 
-`cases` (billed, one call per step) groups the documents that govern a step only in some situations into named
-cases; `replay --cases FILE` lists them under their steps and the classifier selects them like kinds (the rows
-carry them as [step, case name]; the caller turns them into documents with the case records). `replay --questions`
-lists the criteria and notice documents no request step links to, for requests that are questions. `deps` (billed,
---parts calls that all see every document) writes which documents each document relies on, with a quote from both.
-
-`replay --examples FILE [--deps FILE]` gives the documents of the request key in full. For every selected step that
-is not a look-up and has a document:
+The documents of what is selected (`request_documents`). For every selected step that is not a look-up and has a
+document:
   its instruction document, and of a step with several every kind the classifier named
   the documents that always govern it, as checked against the train tasks of the step (none for a hand-over)
   every procedure-side document a train task of the step needed
-  the documents of its "any" case and of the cases the classifier selected (--cases)
+  the documents of its "any" case and of the cases the classifier selected
   the instruction and always documents of the look-ups that every train task of the step made, and of the
   look-ups that return an id the step's tool takes
-and what any of these documents must be read with (--deps: one hop of the "must" dependencies). FILE is written by
-step_examples.py, the only module that opens task files (train tasks). Question entries are selected but not given.
+and what any of these documents must be read with (one hop of the "must" dependencies). The train examples
+(--examples) are written by step_examples.py, the only module that opens task files (train tasks). Question entries
+are selected but not given.
 
 `replay` is billed: the classifier on the saved conversations of a results file, one call per customer utterance
 the agent received (answers are kept on disk, so a second run costs nothing). It writes per conversation what was
 selected at which utterance, as tools and document ids: {"meta": ..., "conversations": [{"task", "trial",
 "turns": [{"steps": [tool], "other": [tool], "kinds": {tool: document}, "named": {tool: [document]},
-"conditions": [document], "cases": [[tool, case name]], "questions": [document], "given": [document],
-"discarded": [reason], "answer": {...}, "ahead": [...], ...}]}]}; "other" are selected steps that have no document,
-"kinds" the first kind named for a step and "named" every kind named for it, "given" the documents newly given at
-that utterance, "ahead" what the read-ahead of each newly selected step added (kinds and documents as document ids,
-look-ups and steps as tools).
+"cases": [[tool, case name]], "questions": [document], "given": [document], "discarded": [reason],
+"answer": {...}, ...}]}]}; "other" are selected steps that have no document, "kinds" the first kind named for a
+step and "named" every kind named for it, "given" the documents newly given at that utterance.
 `lines` is billed: one call per step (answers are kept on disk).
-Only the saved messages, the document records, the documents, the tools of the environment and the files named by
-the options are read; no task file. The classifier sees what the customer and the agent said and the results of the agent's tools on the
-customer's records, without the tools' names; it does not see search results.
+Only the saved messages, the document records, the documents, the tools of the environment, when.json and the files
+named by the options are read; no task file. The classifier sees what the customer and the agent said and the
+results of the agent's tools on the customer's records, without the tools' names; it does not see search results.
 """
 
 from __future__ import annotations
@@ -101,76 +90,6 @@ PRODUCER = {  # an id a tool takes -> the look-up that returns it
 }
 NOT_RECORDS = SEARCH_TOOLS | {"KB_open", "unlock_discoverable_agent_tool", "give_discoverable_user_tool", "list_discoverable_agent_tools"}
 EARLIER, AGENT, RECORDS = 200, 600, 800  # characters shown of an earlier line, of the agent's newest words, of a new tool result
-SYSTEM = """You watch a bank's customer-service conversation on behalf of a retrieval system. For every step the agent is about to take, the system hands the agent the internal documents it has to read first, so that the agent does not search. You say what the conversation has newly made necessary. What you select decides which documents the agent gets: a step selected without need costs the agent reading, a needed step that is missed leaves the agent without its instructions.
-
-<steps> lists the steps: id | tool | who uses it | what it does | its instruction document, when there is one. A step with several instruction documents lists its kinds on the lines below it.
-<conditions> lists conditions: id | the steps it belongs to | the condition. Under a condition the agent needs one more document for those steps.
-
-You are given the conversation so far, what is selected already, and the newest part: what the agent said and what its tools returned about the customer ("records") since the previous customer message, and then the latest customer message.
-
-Answer with one JSON object and nothing else:
-{"steps": [{"id": "S07", "quote": "..."}], "kinds": [{"id": "S07.K2", "quote": "..."}], "conditions": [{"id": "C03", "quote": "..."}]}
-
-- steps: steps not selected yet that the agent now has to take to do what the customer wants. Select a step when the customer asks for what it does, or when what the customer wants cannot be done without it. Look-ups are steps too: the agent cannot act on an account, a card, a transaction or a dispute without first reading it from the records, so when you select a step, also select the look-up steps that read the records it works on (the customer's accounts, cards, transactions, or earlier disputes and requests of the same kind). Do not select a step because the agent mentioned or offered it while the customer has not taken it up, and do not select steps for requests the customer may make later.
-- kinds: for a selected step that lists kinds, the kind this request is about, once the customer's words or the records show it. Leave it out while it is not known.
-- conditions: conditions not selected yet that the conversation now shows to hold.
-- quote: for every item, a phrase copied exactly from a customer message or from records: the words that show it. An item whose quote is not found there is discarded.
-- Most turns add nothing. Then the answer is {"steps": [], "kinds": [], "conditions": []}.
-
-<steps>
-{steps}
-</steps>
-
-<conditions>
-{conditions}
-</conditions>"""
-
-REQUEST_SYSTEM = """You watch a bank's customer-service conversation on behalf of a retrieval system. When a customer asks for something, the system hands the agent the internal instructions of the step that does it, so that the agent does not search. You say which steps the conversation has newly made necessary. What you select decides which documents the agent gets: a step selected without need costs the agent reading, a needed step that is missed leaves the agent without its instructions.
-
-<steps> lists the steps an agent or a customer can take: id | tool | who uses it | what it does | its instruction document, when there is one | where it is written, when the step is the right one and when it is not. A step with several instruction documents lists its kinds on the lines below it. Look-ups of the customer's records are not listed: they come with the steps.
-
-You are given the conversation so far, what is selected already, and the newest part: what the agent said and what its tools returned about the customer ("records") since the previous customer message, and then the latest customer message.
-
-Answer with one JSON object and nothing else:
-{"steps": [{"id": "S07", "quote": "..."}], "kinds": [{"id": "S07.K2", "quote": "..."}]}
-
-- steps: steps not selected yet that have to be taken to do what the customer asks for. Go by the request and by what the records show about the thing it concerns, for example whether the card is a credit card or a debit card; steps that look alike differ in what they act on. Do not select a step because the agent mentioned or offered it while the customer has not taken it up, and do not select steps for requests the customer may make later.
-- kinds: for a selected step that lists kinds, the kind this request is about, once the customer's words or the records show it. Leave it out while it is not known.
-- quote: for every item, a phrase copied exactly from a customer message or from records: the words that show it. An item whose quote is not found there is discarded.
-- Most turns add nothing. Then the answer is {"steps": [], "kinds": []}.
-
-<steps>
-{steps}
-</steps>"""
-AHEAD_SYSTEM = """You work for the retrieval system of a bank's customer service. A classifier has just decided that the agent has to take a step, and the system hands the agent that step's instructions. You read the same instructions ahead of the agent and say what else the agent will need for this customer, so that it gets those documents now instead of searching for them. A document handed over without need costs the agent reading; a needed one that is missed sends the agent searching.
-
-<lookups> lists the look-ups of the customer's records: id | tool | what it returns | its instruction document.
-<steps> lists the steps: id | tool | who uses it | what it does | its instruction document, when there is one.
-<documents> lists rules, criteria and notices: id | title | the steps and look-ups it belongs to and when it applies, where that is known.
-
-You are given the step with its kinds, when it has several, its instructions, and the conversation so far: what the customer and the agent said, and "records", what the agent's tools returned about the customer.
-
-Answer with one JSON object and nothing else:
-{"kinds": [{"id": "S07.K2", "because": "..."}], "lookups": [{"id": "L03", "because": "..."}], "steps": [{"id": "S12", "because": "..."}], "documents": [{"id": "D17", "because": "..."}]}
-
-- kinds: when the step lists kinds, every kind this customer's request involves.
-- lookups: the look-ups the agent has to make for this step in this customer's case: records it has to read to check a condition of the instructions, or to get an id the step's tool takes.
-- steps: other steps the instructions say have to come first or have to follow in this customer's case. Leave out a step that depends on a decision still open.
-- documents: documents whose rules the agent has to apply in this customer's case: the instructions turn on their subject, or the customer's situation is the one they are about.
-- because: for every item, a phrase copied exactly from the instructions or from the conversation: the words that show the need. An item whose phrase is not found there is discarded.
-- Select only what this case needs. When nothing more is needed, the answer is {"kinds": [], "lookups": [], "steps": [], "documents": []}.
-
-<lookups>
-{lookups}
-</lookups>
-
-<steps>
-{steps}
-</steps>
-
-<documents>
-{documents}
-</documents>"""
 LINES_SYSTEM = """You write one entry of a catalog. A classifier reads the catalog to decide which step a bank's customer-service agent has to take for what a customer asks, and it confuses steps that look alike.
 
 <steps> lists every step: tool | who uses it | what it does.
@@ -272,44 +191,34 @@ def cache(records: dict[str, dict]) -> dict[str, dict]:
 
 
 class Catalog:
-    """The steps, kinds and conditions as the classifier is shown them, and what its ids stand for."""
+    """The steps, kinds, cases and question entries as the classifier is shown them, and what its ids stand for."""
 
-    def __init__(self, entries: dict[str, dict], tools: dict[str, str], titles: dict[str, str], request: bool = False,
-                 every_tool: bool = False, when: dict[str, dict] | None = None, cases: dict[str, list[dict]] | None = None,
-                 questions: dict[str, str] | None = None):
-        """request: only the request key (no look-up, no condition). every_tool: also the tools without a document.
+    def __init__(self, entries: dict[str, dict], tools: dict[str, str], titles: dict[str, str], when: dict[str, dict],
+                 cases: dict[str, list[dict]], questions: dict[str, str]):
+        """The request key: every tool that is not a look-up is a step, the tools without a document too.
         when: tool -> {"when", "not_when"}, shown on the step's line. cases: tool -> its cases ({"name", "when", ...}),
         listed under the step ("any" is not a choice). questions: document -> when it is the one to read."""
         self.entries = entries
-        names = sorted(tool for tool in set(entries) | (set(tools) if every_tool else set()) if not (request and is_lookup(tool)))
+        names = sorted(tool for tool in set(entries) | set(tools) if not is_lookup(tool))
         self.steps = {f"S{n:02d}": tool for n, tool in enumerate(names, 1)}
         self.kinds: dict[str, tuple[str, str]] = {}  # id -> (tool, its instruction document of that kind)
         self.cases: dict[str, tuple[str, str]] = {}  # id -> (tool, the name of the case)
         lines = []
         for sid, tool in self.steps.items():
-            homes, said = entries.get(tool, NOTHING)["home"], (when or {}).get(tool)
+            homes, said = entries.get(tool, NOTHING)["home"], when.get(tool)
             lines.append(f"{sid} | {tool} | {tools.get(tool, 'agent | ')}" + (f" | {titles[next(iter(homes))]}" if len(homes) == 1 else "")
                          + (f" | when: {said['when']}" + (f" | not when: {said['not_when']}" if said["not_when"] else "") if said else ""))
             for k, (doc, variant) in enumerate(sorted(homes.items()) if len(homes) > 1 else [], 1):
                 self.kinds[f"{sid}.K{k}"] = (tool, doc)
                 lines.append(f"    {sid}.K{k} | {variant or titles[doc]}")
-            for c, case in enumerate([case for case in (cases or {}).get(tool, []) if case["name"] != ANY], 1):
+            for c, case in enumerate([case for case in cases.get(tool, []) if case["name"] != ANY], 1):
                 self.cases[f"{sid}.C{c}"] = (tool, case["name"])
                 lines.append(f"    {sid}.C{c} | {case['name']} | when: {case['when']}")
-        conditional = [] if request else sorted({doc for entry in entries.values() for doc in entry["when"]})
-        self.conditions = {f"C{n:02d}": doc for n, doc in enumerate(conditional, 1)}
-        rules = []
-        for cid, doc in self.conditions.items():
-            of = [sid for sid, tool in self.steps.items() if doc in entries[tool]["when"]]
-            rules.append(f"{cid} | {', '.join(of)} | {entries[self.steps[of[0]]]['when'][doc]}")
-        self.questions = {f"Q{n:02d}": doc for n, doc in enumerate(sorted(questions or {}), 1)}
+        self.questions = {f"Q{n:02d}": doc for n, doc in enumerate(sorted(questions), 1)}
         asked = [f"{qid} | {titles[doc]} | when: {questions[doc]}" for qid, doc in self.questions.items()]
-        situation = cases is not None or questions is not None  # the request key with the cases of its steps and the questions
-        self.system = (((SITUATION_SYSTEM if situation else REQUEST_SYSTEM) if request else SYSTEM).replace("{steps}", "\n".join(lines))
-                       .replace("{conditions}", "\n".join(rules)).replace("{questions}", "\n".join(asked) or "(none)"))
+        self.system = SITUATION_SYSTEM.replace("{steps}", "\n".join(lines)).replace("{questions}", "\n".join(asked) or "(none)")
         self.step_id = {tool: sid for sid, tool in self.steps.items()}
         self.kind_id = {pair: kid for kid, pair in self.kinds.items()}
-        self.condition_id = {doc: cid for cid, doc in self.conditions.items()}
         self.case_id = {pair: cid for cid, pair in self.cases.items()}
         self.question_id = {doc: qid for qid, doc in self.questions.items()}
 
@@ -338,24 +247,23 @@ cut = lambda text, limit: text if len(text) <= limit else text[:limit] + " ..."
 
 
 def empty() -> dict:
-    """What is selected in a conversation: step -> the utterance that selected it, step -> the instruction document of its kind, condition document -> utterance."""
-    return {"steps": {}, "kinds": {}, "named": {}, "conditions": {}, "cases": {}, "questions": {}}  # named: step -> every kind named for it (kinds keeps the first, which
+    """What is selected in a conversation: step -> the utterance that selected it, step -> the instruction document of its kind."""
+    return {"steps": {}, "kinds": {}, "named": {}, "cases": {}, "questions": {}}  # named: step -> every kind named for it (kinds keeps the first, which
     # the classifier is shown); cases: (step, case name) -> utterance; questions: document -> utterance
 
 
 def selected(catalog: Catalog, state: dict) -> str:
     steps = [catalog.step_id[tool] + (f" ({catalog.kind_id[(tool, state['kinds'][tool])]})" if tool in state["kinds"] else "") for tool in state["steps"]]
-    conditions = f"\nconditions: {', '.join(catalog.condition_id[doc] for doc in state['conditions']) or 'none'}" if catalog.conditions else ""
     cases = f"\ncases: {', '.join(catalog.case_id[tuple(pair)] for pair in state.get('cases', {})) or 'none'}" if catalog.cases else ""
     questions = f"\nquestions: {', '.join(catalog.question_id[doc] for doc in state.get('questions', {})) or 'none'}" if catalog.questions else ""
-    return f"steps: {', '.join(steps) or 'none'}" + conditions + cases + questions
+    return f"steps: {', '.join(steps) or 'none'}" + cases + questions
 
 
 def take(answer: dict, catalog: Catalog, state: dict, quotable: str, turn: int) -> list[str]:
     """Add to the state what an answer newly selects; return why the other items were discarded."""
     discarded = []
     quoted = lambda item: isinstance(item, dict) and len(squeeze(item.get("quote") or "")) >= 3 and squeeze(item["quote"]).lower() in quotable
-    for kind, known in (("steps", catalog.steps), ("conditions", catalog.conditions), ("questions", catalog.questions), ("kinds", catalog.kinds),
+    for kind, known in (("steps", catalog.steps), ("questions", catalog.questions), ("kinds", catalog.kinds),
                         ("cases", catalog.cases)):  # kinds and cases last: their step may be new
         items = answer.get(kind)
         for item in items if isinstance(items, list) else []:
@@ -377,17 +285,6 @@ def take(answer: dict, catalog: Catalog, state: dict, quotable: str, turn: int) 
             else:
                 state.setdefault(kind, {}).setdefault(known[name], turn)
     return discarded
-
-
-def given(entries: dict[str, dict], state: dict) -> set[str]:
-    """The documents of what is selected."""
-    found = set()
-    for tool in state["steps"]:
-        entry = entries.get(tool, NOTHING)
-        homes = entry["home"]
-        found |= set(homes) if len(homes) == 1 else {state["kinds"][tool]} if tool in state["kinds"] else set()
-        found |= set(entry["always"]) | {doc for doc in entry["when"] if doc in state["conditions"]}
-    return found
 
 
 def arguments() -> dict[str, list[str]]:
@@ -456,10 +353,9 @@ def ask(system: str, user: str, effort: str = "none") -> dict:
     return {**record, "billed": record["cost"]}
 
 
-def replay(sim: dict, catalog: Catalog, ask=ask, ahead: Ahead | None = None, give=None) -> dict:
-    """The classifier on a saved conversation: what each customer utterance newly selected, and with `ahead` what the
-    read-ahead of each newly selected step added. give(state) -> the documents of what is selected (default: given)."""
-    give = give or (lambda state: given(catalog.entries, state))
+def replay(sim: dict, catalog: Catalog, ask, give) -> dict:
+    """The classifier on a saved conversation: what each customer utterance newly selected.
+    ask(system, user) -> the answer of one classifier call; give(state) -> the documents of what is selected."""
     state, earlier, quotable, rows = empty(), [], "", []
     for n, turn in enumerate(turns(sim), 1):
         shown = lambda limits: [f"{who}: {cut(squeeze(text), limits[who])}" for who, text in turn["since"]] + [f"customer: {squeeze(turn['customer'])}"]
@@ -475,63 +371,14 @@ def replay(sim: dict, catalog: Catalog, ask=ask, ahead: Ahead | None = None, giv
         rows.append({
             "steps": [tool for tool in new if tool in catalog.entries], "other": [tool for tool in new if tool not in catalog.entries], "answer": said,
             "kinds": {tool: doc for tool, doc in state["kinds"].items() if tool not in before["kinds"]},
-            "conditions": [doc for doc in state["conditions"] if doc not in before["conditions"]],
             "cases": [list(pair) for pair in state["cases"] if pair not in before["cases"]],
             "questions": [doc for doc in state["questions"] if doc not in before["questions"]],
             "named": {tool: new for tool, docs in state["named"].items() if (new := [doc for doc in docs if doc not in before["named"].get(tool, [])])},
             "discarded": discarded, "given": sorted(give(state) - give(before)),
             **{name: answer.get(name, 0) for name in ("cost", "billed", "prompt_tokens", "completion_tokens", "cached_tokens")},
         })
-        if ahead:
-            rows[-1]["ahead"] = [read_ahead(tool, state, ahead, "\n".join(earlier + newest), quotable, ask) for tool in rows[-1]["steps"]]
         earlier += shown({"agent": EARLIER, "records": EARLIER})
     return {"task": sim["task_id"], "trial": sim.get("trial", 0), "turns": rows}
-
-
-class Ahead:
-    """What a read-ahead can add to a selected step, as it is shown them: look-ups, steps, and criteria and notices."""
-
-    def __init__(self, catalog: Catalog, records: dict[str, dict], tools: dict[str, str], docs: dict[str, dict]):
-        entries = catalog.entries
-        self.catalog, self.docs = catalog, docs
-        self.lookups = {f"L{n:02d}": tool for n, tool in enumerate(sorted(t for t in entries if is_lookup(t) and (entries[t]["home"] or entries[t]["always"])), 1)}
-        self.documents = {f"D{n:02d}": doc for n, doc in enumerate(sorted(d for d, r in records.items() if r["role"] in ("criteria", "notice")), 1)}
-        name = {**{tool: lid for lid, tool in self.lookups.items()}, **catalog.step_id}
-        home = lambda tool: f" | {docs[next(iter(entries[tool]['home']))]['title']}" if tool in entries and len(entries[tool]["home"]) == 1 else ""
-        listed = []
-        for did, doc in self.documents.items():
-            record = records[doc]
-            of = ", ".join(name[tool] for tool in record["applies_to"] if tool in name)
-            listed.append(f"{did} | {docs[doc]['title']}" + (f" | with {of}" + ("" if record["when"] == "always" else f" when: {record['when']}") if of else ""))
-        self.system = (AHEAD_SYSTEM.replace("{lookups}", "\n".join(f"{lid} | {tool} | {tools.get(tool, 'agent | ')}{home(tool)}" for lid, tool in self.lookups.items()))
-                       .replace("{steps}", "\n".join(f"{sid} | {tool} | {tools.get(tool, 'agent | ')}{home(tool)}" for sid, tool in catalog.steps.items()))
-                       .replace("{documents}", "\n".join(listed)))
-
-
-def read_ahead(tool: str, state: dict, ahead: Ahead, transcript: str, quotable: str, ask=ask) -> dict:
-    """What a newly selected step brings with it in this conversation, read from its instruction documents."""
-    catalog, docs = ahead.catalog, ahead.docs
-    entry = catalog.entries.get(tool, NOTHING)
-    kinds = {kid: doc for kid, (of, doc) in catalog.kinds.items() if of == tool}
-    shown = [state["kinds"][tool]] if tool in state["kinds"] else list(entry["home"])
-    text = "\n\n".join(f'<document title="{docs[doc]["title"]}">\n{docs[doc]["content"]}\n</document>' for doc in shown)
-    listed = "".join(f"\n    {kid} | {entry['home'][doc] or docs[doc]['title']}" for kid, doc in kinds.items())
-    user = (f"<step>\n{catalog.step_id[tool]} | {tool}{listed}\n</step>\n\n<instructions>\n{text or '(this step has no instruction document)'}\n</instructions>\n\n"
-            f"<conversation>\n{transcript}\n</conversation>")
-    answer = ask(ahead.system, user)
-    said, source = doc_records.parse(answer["content"]), quotable + " " + squeeze(text).lower()
-    found = {"step": tool, "kinds": [], "lookups": [], "steps": [], "documents": [], "discarded": [], "cost": answer.get("cost", 0), "billed": answer.get("billed", 0)}
-    for kind, known in (("kinds", kinds), ("lookups", ahead.lookups), ("steps", catalog.steps), ("documents", ahead.documents)):
-        items = said.get(kind)
-        for item in items if isinstance(items, list) else []:
-            name = item.get("id") if isinstance(item, dict) else None
-            if name not in known or known[name] == tool:
-                found["discarded"].append(f"{kind}: unknown id")
-            elif len(squeeze(item.get("because") or "")) < 3 or squeeze(item["because"]).lower() not in source:
-                found["discarded"].append(f"{kind}: phrase not found")
-            elif known[name] not in found[kind]:
-                found[kind].append(known[name])
-    return found
 
 
 def line_problems(answer: dict, tools: dict[str, str], known: str = "") -> list[str]:
@@ -692,14 +539,11 @@ def main() -> None:
     rp.add_argument("results", help="results.json of saved runs")
     rp.add_argument("--out", type=Path, required=True)
     rp.add_argument("--records", type=Path, default=ONTOLOGY_DIR / doc_records.RECORDS_FILE)
-    rp.add_argument("--catalog", choices=("full", "request", "request-all"), default="full")
-    rp.add_argument("--lines", type=Path, help="the file `lines` wrote; its lines are shown in the catalog")
-    rp.add_argument("--effort", choices=tuple(ANSWER_TOKENS), default="none")
-    rp.add_argument("--read-ahead", action="store_true", help="billed: one more call for every newly selected step")
-    rp.add_argument("--cases", type=Path, help="the file `cases` wrote; the cases are listed under their steps (request catalogs)")
-    rp.add_argument("--questions", action="store_true", help="list the criteria and notice documents no request step links to, with their lines of when.json")
-    rp.add_argument("--examples", type=Path, help="the file step_examples.py wrote; gives the documents of the request key in full")
-    rp.add_argument("--deps", type=Path, help="the file `deps` wrote; with --examples, what a given document must be read with is given too")
+    rp.add_argument("--examples", type=Path, required=True, help="the file step_examples.py wrote")
+    rp.add_argument("--lines", type=Path, default=ONTOLOGY_DIR / LINES_FILE, help="the file `lines` wrote; its lines are shown in the catalog")
+    rp.add_argument("--cases", type=Path, default=ONTOLOGY_DIR / CASES_FILE, help="the file `cases` wrote; the cases are listed under their steps")
+    rp.add_argument("--deps", type=Path, default=ONTOLOGY_DIR / DEPENDENCIES_FILE, help="the file `deps` wrote; what a given document must be read with is given too")
+    rp.add_argument("--effort", choices=tuple(ANSWER_TOKENS), default="low")
     rp.add_argument("--workers", type=int, default=8)
     rp.add_argument("--limit", type=int, help="only the first N conversations")
     ln = sub.add_parser("lines", help="billed: when each step is the right one, written from its documents")
@@ -728,28 +572,20 @@ def main() -> None:
     if args.command == "deps":
         raise SystemExit(write_dependencies(docs, sorted(records), doc_records.catalog(), args.model, args.parts, args.out))
     titles = {doc_id: doc["title"] for doc_id, doc in docs.items()}
-    when = json.loads(args.lines.read_text())["lines"] if args.lines else None
-    cases = json.loads(args.cases.read_text())["cases"] if args.cases else None
-    questions = None
-    if args.questions:
-        lines_of = json.loads((ONTOLOGY_DIR / WHEN_FILE).read_text())["lines"]
-        questions = {doc: lines_of[doc] for doc in question_documents(records, cache(records))}
-    catalog = Catalog(cache(records), doc_records.catalog(), titles, request=args.catalog != "full", every_tool=args.catalog == "request-all", when=when,
-                      cases=cases, questions=questions)
-    ahead = Ahead(catalog, records, doc_records.catalog(), docs) if args.read_ahead else None
-    give = None
-    if args.examples:
-        examples, depends, takes = json.loads(args.examples.read_text())["examples"], must(json.loads(args.deps.read_text())["edges"] if args.deps else []), arguments()
-        give = lambda state: request_documents(catalog.entries, state, examples, cases or {}, depends, takes)
+    when, cases = json.loads(args.lines.read_text())["lines"], json.loads(args.cases.read_text())["cases"]
+    lines_of = json.loads((ONTOLOGY_DIR / WHEN_FILE).read_text())["lines"]
+    questions = {doc: lines_of[doc] for doc in question_documents(records, cache(records))}
+    catalog = Catalog(cache(records), doc_records.catalog(), titles, when, cases, questions)
+    examples, depends, takes = json.loads(args.examples.read_text())["examples"], must(json.loads(args.deps.read_text())["edges"]), arguments()
+    give = lambda state: request_documents(catalog.entries, state, examples, cases, depends, takes)
     sims = [sim for sim in json.loads(Path(args.results).read_text())["simulations"] if sim.get("messages")][: args.limit]
     with ThreadPoolExecutor(args.workers) as pool:
-        rows = list(pool.map(lambda sim: replay(sim, catalog, lambda system, user: ask(system, user, args.effort), ahead, give), sims))
+        rows = list(pool.map(lambda sim: replay(sim, catalog, lambda system, user: ask(system, user, args.effort), give), sims))
     calls = [turn for row in rows for turn in row["turns"]]
     total = lambda name: sum(turn[name] for turn in calls)
-    meta = {"results": args.results, "model": MODEL, "catalog": args.catalog, "effort": args.effort, "lines": str(args.lines) if args.lines else None,
-            "cases": str(args.cases) if args.cases else None, "questions": bool(args.questions),
-            "examples": str(args.examples) if args.examples else None, "deps": str(args.deps) if args.deps else None,
-            "prompt_sha256": hashlib.sha256(catalog.system.encode()).hexdigest(), "ahead_prompt_sha256": hashlib.sha256(ahead.system.encode()).hexdigest() if ahead else None,
+    meta = {"results": args.results, "model": MODEL, "effort": args.effort, "lines": str(args.lines), "cases": str(args.cases),
+            "examples": str(args.examples), "deps": str(args.deps),
+            "prompt_sha256": hashlib.sha256(catalog.system.encode()).hexdigest(),
             "conversations": len(rows),
             "calls": len(calls), "cost_usd": round(total("cost"), 4), "billed_now_usd": round(total("billed"), 4)}
     args.out.write_text(json.dumps({"meta": meta, "conversations": rows}, indent=1) + "\n")
@@ -758,16 +594,9 @@ def main() -> None:
           f"(${total('cost') / max(1, len(calls)):.5f} per call, ${total('cost') / max(1, len(rows)):.4f} per conversation); "
           f"prompt tokens {total('prompt_tokens') / max(1, len(calls)):.0f} per call, {total('cached_tokens') / max(1, total('prompt_tokens')):.1%} read from the cache")
     print(f"per conversation: steps {sum(len(t['steps']) for t in calls) / max(1, len(rows)):.2f}, steps without a document {sum(len(t['other']) for t in calls) / max(1, len(rows)):.2f}, kinds {sum(len(t['kinds']) for t in calls) / max(1, len(rows)):.2f}, "
-          f"conditions {sum(len(t['conditions']) for t in calls) / max(1, len(rows)):.2f}, documents {sum(len(t['given']) for t in calls) / max(1, len(rows)):.2f}; "
+          f"documents {sum(len(t['given']) for t in calls) / max(1, len(rows)):.2f}; "
           f"discarded {dict(reasons) or 'nothing'}")
-    if cases is not None or questions is not None:
-        print(f"per conversation: cases {sum(len(t['cases']) for t in calls) / max(1, len(rows)):.2f}, questions {sum(len(t['questions']) for t in calls) / max(1, len(rows)):.2f}")
-    if ahead:
-        reads = [read for turn in calls for read in turn["ahead"]]
-        count = lambda kind: sum(len(read[kind]) for read in reads) / max(1, len(rows))
-        print(f"read-ahead: {len(reads)} calls, billed now ${sum(read['billed'] for read in reads):.4f}, answers used ${sum(read['cost'] for read in reads):.4f} "
-              f"(${sum(read['cost'] for read in reads) / max(1, len(rows)):.4f} per conversation); per conversation: kinds {count('kinds'):.2f}, look-ups {count('lookups'):.2f}, "
-              f"steps {count('steps'):.2f}, documents {count('documents'):.2f}; discarded {dict(Counter(reason for read in reads for reason in read['discarded'])) or 'nothing'}")
+    print(f"per conversation: cases {sum(len(t['cases']) for t in calls) / max(1, len(rows)):.2f}, questions {sum(len(t['questions']) for t in calls) / max(1, len(rows)):.2f}")
 
 
 if __name__ == "__main__":

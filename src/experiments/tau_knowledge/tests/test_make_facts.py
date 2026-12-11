@@ -50,20 +50,6 @@ def test_other_share_counts_only_other_blocks():
     assert other_share("### Product: X\n- fees: $1") == 0.0
 
 
-def test_title_corpus_keeps_ids_and_prepends_title(tmp_path):
-    import json
-
-    from experiments.tau_knowledge.make_title_corpus import build, title_content
-
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "doc_a.json").write_text(json.dumps({"id": "doc_a", "title": "Card X: Fees", "content": "Annual fee $95."}))
-    assert build(src, tmp_path / "out") == 1
-    out = json.loads((tmp_path / "out" / "doc_a.json").read_text())
-    assert out["id"] == "doc_a" and out["title"] == "Card X: Fees"
-    assert out["content"] == title_content({"title": "Card X: Fees", "content": "Annual fee $95."}) == "# Card X: Fees\n\nAnnual fee $95."
-
-
 def test_default_extractor_sends_a_claude_request(monkeypatch, tmp_path):
     """call_llm with the default model against a mocked transport: no key, no network."""
     import json
@@ -113,12 +99,3 @@ def test_default_extractor_sends_a_claude_request(monkeypatch, tmp_path):
     assert "schema" in json.dumps(body["system"])  # the system message became Anthropic's system field
     assert rec["content"] == "### Other\n- ok"  # the text block, not the thinking block
     assert rec["cost"] > 0  # litellm knows the model's price, so the manifest cost is real
-
-
-def test_required_doc_ids_exist_in_corpus():
-    from experiments.tau_knowledge.make_facts import required_doc_ids
-    from tau2.domains.banking_knowledge.utils import KNOWLEDGE_DOCUMENTS_DIR
-
-    ids = required_doc_ids()
-    assert len(ids) == 218  # distinct documents some task requires (43% of the corpus text)
-    assert all((KNOWLEDGE_DOCUMENTS_DIR / f"{i}.json").exists() for i in ids)

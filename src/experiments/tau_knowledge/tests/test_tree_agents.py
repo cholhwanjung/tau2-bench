@@ -36,8 +36,8 @@ STAYED = path("r2:task_x/0", True, ("I'm Ada. I want to close my card.", [OFFER]
 ASKED = path("r1:task_z/0", True, ("I'm Ada. I have a question about my card.", [], "Which card?"), ("The gold one. Close it.", [CLOSE], "Closed."), ("Bye ###STOP###", [], None))
 
 
-def calling(name: str, arguments: dict) -> AssistantMessage:
-    return AssistantMessage(role="assistant", content=None, cost=0.0, tool_calls=[ToolCall(id=f"m{next(IDS)}", name=name, arguments=arguments)])
+def calling(name: str, arguments: dict, cost: float = 0.0) -> AssistantMessage:
+    return AssistantMessage(role="assistant", content=None, cost=cost, tool_calls=[ToolCall(id=f"m{next(IDS)}", name=name, arguments=arguments)])
 
 
 def answer(reply: AssistantMessage, *contents: str):
@@ -83,7 +83,7 @@ def test_a_customer_who_leaves_the_history_is_taken_to_the_other_branch(agent):
     made, script, asked = agent([CLOSED, STAYED], [calling("log_verification", VERIFY)], ["SAME", "DIFFERENT", "SAME"])
     state = made.get_init_state()
     reply, state = start(made, state, "Ada here. Close my card please.")
-    assert reply.tool_calls[0].arguments == OFFER["arguments"]
+    assert reply.tool_calls[0].arguments == OFFER["arguments"] and reply.cost == 0.01  # the align call's cost rides on the next message
     reply, state = made.generate_next_message(answer(reply, "Offer made."), state)
     assert reply.content == "We can waive the fee if you stay. Keep it?"
     reply, state = made.generate_next_message(UserMessage(role="user", content="Oh, then I'll keep it."), state)
@@ -188,3 +188,24 @@ def test_the_verdict_is_the_last_word_and_a_reply_only_turn_has_no_action_verdic
     made, script, asked = agent([ASKED], script, ["NOT_YET", ta.ACTION])
     reply, state = start(made, made.get_init_state(), "Ada here. Something about my card.")
     assert reply.content == "Which one do you mean?" and asked == [("r1:task_z/0", 1), ("r1:task_z/0", 0)]  # ACTION at a turn without calls: the model answers
+
+
+def test_a_verification_gets_the_time_of_the_tool_and_the_model_sees_its_call_once(agent):
+    looked = calling("get_current_time", {})
+    made, script, asked = agent([], [looked, calling("log_verification", {**VERIFY, "time_verified": "2025-11-14 03:40:00 EST"}), calling("log_verification", dict(VERIFY))], [])
+    state = made.get_init_state()
+    reply, state = made.generate_next_message(UserMessage(role="user", content="Ada here."), state)
+    reply, state = made.generate_next_message(answer(reply, TIME), state)  # the model asked the time itself: no call by code
+    assert reply.tool_calls[0].name == "log_verification" and reply.raw_data["record_graph"]["stamped"] == 0
+    reply, state = made.generate_next_message(answer(reply, "Verification logged."), state)
+    assert [call.name for call in reply.tool_calls] == list(rg.SNAPSHOT) and all(call.arguments == {"user_id": "u1"} for call in reply.tool_calls)
+    reply, state = made.generate_next_message(answer(reply, *SNAPSHOT), state)  # an empty tree: the model goes on, here with a made-up time
+    assert reply.tool_calls[0].arguments["time_verified"] == "2025-11-14 03:40:00 EST" and reply.raw_data["record_graph"]["stamped"] == 1
+    assert reply.raw_data["record_graph"]["snapshot"] == rg.digest(SNAPSHOT) and not asked
+
+    made, script, asked = agent([], [calling("log_verification", dict(VERIFY), cost=0.5)], [])
+    state = made.get_init_state()
+    reply, state = made.generate_next_message(UserMessage(role="user", content="Ada here."), state)
+    assert reply.tool_calls[0].id.startswith("record_") and reply.cost == 0.0
+    reply, state = made.generate_next_message(answer(reply, TIME), state)
+    assert reply.cost == 0.5 and [m.tool_calls[0].name for m in state.messages if isinstance(m, AssistantMessage)] == ["get_current_time", "log_verification"]

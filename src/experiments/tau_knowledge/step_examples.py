@@ -11,10 +11,9 @@ train tasks whose gold actions use the tool show:
 
 A tool that no train task uses has no entry: its links stay as the records give them.
 
-usage: uv run python -m experiments.tau_knowledge.step_examples [--out FILE] [--records FILE] [--items]
+usage: uv run python -m experiments.tau_knowledge.step_examples [--out FILE] [--records FILE]
 
-With --items it writes item_examples.json instead: per train task its request steps and the (class, aspect) of
-the product documents it needs (the material of the product side's aspect template, delivery_agent.py). Otherwise it writes {"meta": ..., "examples": {tool: {"always": [document], "lookups": [tool], "documents": [document]}}}.
+It writes {"meta": ..., "examples": {tool: {"always": [document], "lookups": [tool], "documents": [document]}}}.
 Only the task files of the train split (split.json) are opened: their gold actions and their required documents.
 `examples` takes the tasks to use, so that a train task can be scored with itself left out. No model call.
 """
@@ -30,7 +29,7 @@ from experiments.tau_knowledge.doc_delivery import cache, is_lookup
 from experiments.tau_knowledge.ontology import ONTOLOGY_DIR
 from tau2.domains.banking_knowledge.utils import KNOWLEDGE_TASK_SET_PATH
 
-EXAMPLES_FILE, ITEMS_FILE = "step_examples.json", "item_examples.json"
+EXAMPLES_FILE = "step_examples.json"
 
 
 def labels(tasks: list[str], records: dict[str, dict]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -58,32 +57,12 @@ def examples(entries: dict[str, dict], tools_of: dict[str, set[str]], need: dict
     return found
 
 
-def item_examples(tasks: list[str], documents: dict[str, dict]) -> dict[str, dict]:
-    """task -> its request steps (gold tools other than look-ups and the identity check) and the (class, aspect) of
-    the product documents it needs. documents: the "documents" of item_records.json."""
-    found = {}
-    for task in tasks:
-        data = json.loads((Path(KNOWLEDGE_TASK_SET_PATH) / f"{task}.json").read_text())
-        steps = {tool for _, tool, _ in strata.steps(data) if tool and not tool.startswith("get_") and tool != "log_verification"}
-        need = set(data.get("required_documents") or []) & set(documents)
-        found[task] = {"steps": sorted(steps), "keys": sorted({(documents[doc]["class"], documents[doc]["aspect"]) for doc in need})}
-    return found
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=ONTOLOGY_DIR / EXAMPLES_FILE)
     ap.add_argument("--records", type=Path, default=ONTOLOGY_DIR / doc_records.RECORDS_FILE)
-    ap.add_argument("--items", action="store_true", help=f"write {ITEMS_FILE} instead: per train task its request steps and the aspects of its product documents")
     args = ap.parse_args()
     train = json.loads(strata.SPLIT_PATH.read_text())["train"]
-    if args.items:
-        from experiments.tau_knowledge.item_records import RECORDS_FILE as ITEM_RECORDS
-
-        found = item_examples(train, json.loads((ONTOLOGY_DIR / ITEM_RECORDS).read_text())["documents"])
-        (ONTOLOGY_DIR / ITEMS_FILE).write_text(json.dumps({"meta": {"tasks": len(train)}, "tasks": found}, indent=1) + "\n")
-        print(f"{len(found)} train tasks -> {ONTOLOGY_DIR / ITEMS_FILE}")
-        return
     records = json.loads(args.records.read_text())["records"]
     found = examples(cache(records), *labels(train, records), train)
     args.out.write_text(json.dumps({"meta": {"tasks": len(train)}, "examples": found}, indent=1) + "\n")

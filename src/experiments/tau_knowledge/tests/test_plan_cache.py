@@ -1,13 +1,15 @@
 """The plan cache on synthetic conversations: steps, their procedures, fragments, look-up and what the agent is shown."""
 
+import hashlib
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
 from experiments.tau_knowledge import plan_cache
 from experiments.tau_knowledge.plan_cache import (
-    align, attribute, build, call_text, first_utterance, gold_steps, lookup, nearest, passing, render, render_record, run_steps,
+    align, attribute, build, call_text, first_utterance, gold_steps, lookup, mentions, nearest, passing, render, render_record, run_steps,
 )
 
 ORDER, DISPUTE, CREDIT, REPORT = "order_card_1111", "file_dispute_2222", "apply_credit_3333", "report_interest_4444"
@@ -252,3 +254,42 @@ def test_cli_builds_the_stores_and_shows_a_block(split, tmp_path, monkeypatch, c
     monkeypatch.setattr(sys, "argv", ["plan_cache", "show", "--dir", str(out), "doc_a#1"])
     plan_cache.main()
     assert 'Procedure: Order a replacement card (source document: "Title A", doc_a)' in capsys.readouterr().out
+
+
+def test_values_are_recognised_standing_alone_and_numbers_only_as_amounts():
+    assert mentions("txn_77", "id txn_77: 12 points") and not mentions("txn_7", "id txn_77")
+    assert mentions("05", "Record ID: 05    account_id: 05") and not mentions("05", "born 05/12/1991")
+    assert mentions(40.5, "balance $40.50") and mentions(1000, "limit 1,000.00") and mentions(25.0, "costs $25") and mentions(3.5, "amount: -3.5")
+    # each of these was matched in the train runs of 2026-12-02 before a bare integer stopped counting
+    assert not mentions(25.0, "costs 25 dollars") and not mentions(14.0, "14. Record ID: btxn_7") and not mentions(5.0, "id e3f4a5b6c7")
+    assert not mentions(400, "from $4,000 to $4,400") and not mentions(0, '"pin_attempts_remaining": 0, "fee": $0.00')
+    assert not mentions(14, "2025-11-14 03:40:00 EST") and not mentions(3, "3.5%") and not mentions(40, "03:40")
+
+
+ROOT = Path(__file__).resolve().parents[4]
+SAVED = ROOT / "experiment-notes/plan-cache/corrected"
+SAVED_RESULTS = ROOT / "data/simulations/bk_plan_train_G_sonnet55-low_haiku55-low/results.json"
+sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_the_fixture_cache_and_blocks_are_those_the_arms_were_run_with():
+    # Hashes taken on the fixtures above with the code the plan-cache arms were first run with (2026-12-03).
+    plans, replay = build(RUNS, ONTOLOGY, mutates)
+    assert sha(json.dumps(plans, indent=1)) == "3e0628b022d1ab9948918a755e95ff9efe693f37698e631909b0a61fdea0baff"
+    assert sha(json.dumps(replay, indent=1)) == "a81c79f05e82f34089dc13da3bb092dd1c9e525f43ecd7baf6bc4814a33291d0"
+    assert sha(render(plans, list(plans["fragments"]), common=True)) == "2953058ece3a40e90af23da02680d21243e2ad6b18f46e7e46d14695f4535c27"
+
+
+@pytest.mark.skipif(not (SAVED / "plans.json").exists() or not SAVED_RESULTS.exists(), reason="the saved cache and its train runs are not here")
+def test_the_saved_cache_is_rebuilt_byte_for_byte():
+    from experiments.tau_knowledge.ontology import ONTOLOGY_PATH
+    from experiments.tau_knowledge.plan_cache_analysis import mutates as real_mutates
+
+    saved = plan_cache.load(SAVED, "plans.json")
+    passes = json.loads((ROOT / saved["meta"]["passes"]).read_text())
+    sims = plan_cache.passing(json.loads(SAVED_RESULTS.read_text()), passes)
+    plans, _ = build(sims, json.loads(ONTOLOGY_PATH.read_text()), real_mutates)
+    plans["meta"].update({key: saved["meta"][key] for key in ("results", "passes", "created_at")})
+    assert json.dumps(plans, indent=1) + "\n" == (SAVED / "plans.json").read_text()
+    for pid in saved["fragments"]:  # and the agent is shown the same blocks
+        assert render(plans, [pid], common=True) == render(saved, [pid], common=True)

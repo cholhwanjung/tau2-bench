@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from experiments.tau_knowledge import doc_delivery
-from experiments.tau_knowledge.doc_delivery import Catalog, cache, empty, given, replay, request_documents, take, turns
+from experiments.tau_knowledge.doc_delivery import Catalog, cache, empty, replay, request_documents, take, turns
 from tau2.user.user_simulator_base import STOP
 
 ATM = "The customer disputes an ATM withdrawal."
@@ -19,7 +19,8 @@ RECORDS = {
 }
 TOOLS = {"open_account_1": "agent | Open an account.", "file_dispute_3": "agent | File a dispute.", "move_money_2": "agent | Move money."}
 TITLES = {doc: f"Title of {doc}" for doc in RECORDS}
-CATALOG = Catalog(cache(RECORDS), TOOLS, TITLES)
+CATALOG = Catalog(cache(RECORDS), TOOLS, TITLES, {}, {}, {})
+GIVE = lambda state: request_documents(cache(RECORDS), state, {}, {}, {}, {})  # the links as the records give them
 QUOTABLE = "i want to dispute a charge and open a business savings account. the atm gave me less cash"
 item = lambda name, quote: {"id": name, "quote": quote}
 
@@ -32,38 +33,27 @@ def test_the_cache_lists_for_each_tool_its_instruction_and_the_documents_that_go
     assert set(entries) == {"open_account_1", "file_dispute_3", "move_money_2"}
 
 
-def test_the_classifier_is_shown_steps_kinds_and_conditions_under_short_ids():
+def test_the_classifier_is_shown_steps_and_kinds_under_short_ids():
     assert CATALOG.steps == {"S01": "file_dispute_3", "S02": "move_money_2", "S03": "open_account_1"}
     assert CATALOG.kinds == {"S03.K1": ("open_account_1", "open_001"), "S03.K2": ("open_account_1", "open_002")}
-    assert CATALOG.conditions == {"C01": "atm_005"}
     steps = CATALOG.system.split("<steps>\n")[-1].split("\n</steps>")[0].splitlines()
     assert steps == ["S01 | file_dispute_3 | agent | File a dispute. | Title of dispute_003", "S02 | move_money_2 | agent | Move money.",
                      "S03 | open_account_1 | agent | Open an account.", "    S03.K1 | personal checking account", "    S03.K2 | business savings account"]
-    assert f"<conditions>\nC01 | S01, S02 | {ATM}\n</conditions>" in CATALOG.system
+    assert "<questions>\n(none)\n</questions>" in CATALOG.system
 
 
 def test_a_selection_needs_a_known_id_and_a_phrase_of_the_customer_or_the_records():
     state = empty()
-    answer = {"steps": [item("S01", "dispute a charge"), item("S09", "dispute a charge"), item("S02", "move my money")],
-              "kinds": [item("S03.K2", "business savings account")], "conditions": [item("C01", "The ATM  gave me less cash"), item("C01", "")]}
-    assert take(answer, CATALOG, state, QUOTABLE, 1) == ["steps: unknown id", "steps: quote not found", "conditions: quote not found", "kinds: step not selected"]
-    assert state == {"steps": {"file_dispute_3": 1}, "kinds": {}, "named": {}, "conditions": {"atm_005": 1}, "cases": {}, "questions": {}}
+    answer = {"steps": [item("S01", "Dispute  a charge"), item("S09", "dispute a charge"), item("S02", "move my money"), item("S02", "")],
+              "kinds": [item("S03.K2", "business savings account")]}
+    assert take(answer, CATALOG, state, QUOTABLE, 1) == ["steps: unknown id", "steps: quote not found", "steps: quote not found", "kinds: step not selected"]
+    assert state == {"steps": {"file_dispute_3": 1}, "kinds": {}, "named": {}, "cases": {}, "questions": {}}  # spacing and case may differ, the words may not
     later = {"kinds": [item("S03.K2", "business savings account"), item("S03.K1", "open a business")], "steps": [item("S03", "open a business savings account"), item("S01", "dispute")]}
     assert take(later, CATALOG, state, QUOTABLE, 2) == []  # the kind's step comes in the same answer; what is selected stays as it was
     assert state == {"steps": {"file_dispute_3": 1, "open_account_1": 2}, "kinds": {"open_account_1": "open_002"}, "named": {"open_account_1": ["open_002", "open_001"]},
-                     "conditions": {"atm_005": 1}, "cases": {}, "questions": {}}  # the first kind is the one the classifier is shown; every named kind is kept
-    assert doc_delivery.selected(CATALOG, state) == "steps: S01, S03 (S03.K2)\nconditions: C01"
+                     "cases": {}, "questions": {}}  # the first kind is the one the classifier is shown; every named kind is kept
+    assert doc_delivery.selected(CATALOG, state) == "steps: S01, S03 (S03.K2)"
     assert take({"steps": "S01", "kinds": [3]}, CATALOG, state, QUOTABLE, 3) == ["kinds: unknown id"]  # a broken answer selects nothing
-
-
-def test_what_is_selected_becomes_documents():
-    entries = cache(RECORDS)
-    assert given(entries, empty()) == set()
-    assert given(entries, {"steps": {"file_dispute_3": 1}, "kinds": {}, "conditions": {}}) == {"dispute_003", "credit_004"}
-    assert given(entries, {"steps": {"file_dispute_3": 1}, "kinds": {}, "conditions": {"atm_005": 2}}) == {"dispute_003", "credit_004", "atm_005"}
-    assert given(entries, {"steps": {}, "kinds": {}, "conditions": {"atm_005": 1}}) == set()  # a condition without one of its steps gives nothing
-    assert given(entries, {"steps": {"open_account_1": 1}, "kinds": {}, "conditions": {}}) == set()  # several instructions: none while the kind is unknown
-    assert given(entries, {"steps": {"open_account_1": 1}, "kinds": {"open_account_1": "open_002"}, "conditions": {}}) == {"open_002"}
 
 
 def conversation() -> dict:
@@ -95,29 +85,29 @@ def test_replay_asks_once_per_utterance_and_keeps_what_each_one_selected():
 
     def scripted(system, user):
         asked.append(user)
-        answers = [{"steps": [item("S01", "dispute a charge")], "kinds": [], "conditions": []},
-                   {"steps": [item("S03", "business savings")], "kinds": [item("S03.K2", "business savings")], "conditions": [item("C01", "ATM gave me less cash"), item("C01", "which charge?")]}]
+        answers = [{"steps": [item("S01", "dispute a charge")], "kinds": []},
+                   {"steps": [item("S03", "business savings"), item("S02", "which charge?")], "kinds": [item("S03.K2", "business savings")]}]
         assert system == CATALOG.system
         return {"content": "Here it is:\n" + json.dumps(answers[len(asked) - 1]), "cost": 0.002, "billed": 0.002, "prompt_tokens": 900, "completion_tokens": 40, "cached_tokens": 800}
 
-    row = replay(conversation(), CATALOG, scripted)
-    assert asked[0] == ("<conversation>\n(nothing before the newest part)\n</conversation>\n\n<selected>\nsteps: none\nconditions: none\n</selected>\n\n"
+    row = replay(conversation(), CATALOG, scripted, GIVE)
+    assert asked[0] == ("<conversation>\n(nothing before the newest part)\n</conversation>\n\n<selected>\nsteps: none\n</selected>\n\n"
                         "<newest>\nagent: Hi! How can I help you today?\ncustomer: I want to dispute a charge.\n</newest>")
     earlier, rest = asked[1].split("\n</conversation>\n\n")
     assert earlier == "<conversation>\nagent: Hi! How can I help you today?\ncustomer: I want to dispute a charge."
-    assert rest.startswith('<selected>\nsteps: S01\nconditions: none\n</selected>\n\n<newest>\nrecords: {"accounts": [{"type": "business savings"}]}\nagent: Which charge? xxx')
+    assert rest.startswith('<selected>\nsteps: S01\n</selected>\n\n<newest>\nrecords: {"accounts": [{"type": "business savings"}]}\nagent: Which charge? xxx')
     assert rest.endswith(" ...\ncustomer: The ATM gave me less cash.\n</newest>") and len(rest.split("agent: ")[1].split("\n")[0]) == doc_delivery.AGENT + 4
     assert (row["task"], row["trial"]) == ("task_x", 2)
     first, second = row["turns"]
-    assert (first["steps"], first["kinds"], first["conditions"], first["given"], first["discarded"]) == (["file_dispute_3"], {}, [], ["credit_004", "dispute_003"], [])
-    assert (second["steps"], second["kinds"], second["conditions"]) == (["open_account_1"], {"open_account_1": "open_002"}, ["atm_005"])
-    assert second["given"] == ["atm_005", "open_002"] and second["discarded"] == ["conditions: quote not found"]  # the agent's words are no source
+    assert (first["steps"], first["kinds"], first["given"], first["discarded"]) == (["file_dispute_3"], {}, ["credit_004", "dispute_003"], [])
+    assert (second["steps"], second["kinds"]) == (["open_account_1"], {"open_account_1": "open_002"})
+    assert second["given"] == ["open_002"] and second["discarded"] == ["steps: quote not found"]  # the agent's words are no source
     assert second["cost"] == 0.002 and second["cached_tokens"] == 800
 
 
 def test_a_quote_of_the_agent_selects_nothing():
     only_agent = lambda system, user: {"content": json.dumps({"steps": [item("S02", "How can I help you today")]}), "cost": 0.0, "billed": 0.0}
-    row = replay(conversation(), CATALOG, only_agent)
+    row = replay(conversation(), CATALOG, only_agent, GIVE)
     assert [turn["steps"] for turn in row["turns"]] == [[], []] and row["turns"][0]["discarded"] == ["steps: quote not found"]
 
 
@@ -125,24 +115,16 @@ REQUEST_TOOLS = {**TOOLS, "get_cards_4": "agent | Read the customer's cards.", "
 WHEN = {"file_dispute_3": {"when": "the customer disputes a charge", "not_when": "a cash back dispute: apply_for_card"}, "apply_for_card": {"when": "the customer applies for a card", "not_when": ""}}
 
 
-def test_the_request_catalog_lists_no_look_up_and_no_condition():
+def test_every_tool_but_a_look_up_is_a_step_of_its_own_even_without_a_document():
     records = {**RECORDS, "cards_007": record("lookup", ["get_cards_4"])}
-    request = Catalog(cache(records), REQUEST_TOOLS, {**TITLES, "cards_007": "Title of cards_007"}, request=True)
-    assert request.steps == {"S01": "file_dispute_3", "S02": "move_money_2", "S03": "open_account_1"} and request.conditions == {}
-    assert "<conditions>" not in request.system and '{"steps": [], "kinds": []}' in request.system
-    assert doc_delivery.selected(request, {"steps": {"file_dispute_3": 1}, "kinds": {}, "conditions": {}}) == "steps: S01"
-
-
-def test_every_tool_gives_a_request_a_step_of_its_own_even_without_a_document():
-    listed = Catalog(cache(RECORDS), REQUEST_TOOLS, TITLES, request=True, every_tool=True, when=WHEN)
+    listed = Catalog(cache(records), REQUEST_TOOLS, {**TITLES, "cards_007": "Title of cards_007"}, WHEN, {}, {})
     assert listed.steps == {"S01": "apply_for_card", "S02": "file_dispute_3", "S03": "move_money_2", "S04": "open_account_1"}  # not the look-up
     steps = listed.system.split("<steps>\n")[-1].split("\n</steps>")[0].splitlines()
     assert steps[0] == "S01 | apply_for_card | customer | Apply for a card. | when: the customer applies for a card"
     assert steps[1] == "S02 | file_dispute_3 | agent | File a dispute. | Title of dispute_003 | when: the customer disputes a charge | not when: a cash back dispute: apply_for_card"
     answer = lambda system, user: {"content": json.dumps({"steps": [item("S01", "dispute a charge"), item("S02", "dispute a charge")]}), "cost": 0.0, "billed": 0.0}
-    first = replay(conversation(), listed, answer)["turns"][0]
+    first = replay(conversation(), listed, answer, GIVE)["turns"][0]
     assert (first["steps"], first["other"], first["given"]) == (["file_dispute_3"], ["apply_for_card"], ["credit_004", "dispute_003"])  # a step without a document gives none
-    assert given(cache(RECORDS), {"steps": {"apply_for_card": 1}, "kinds": {}, "conditions": {}}) == set()
 
 
 def test_a_step_line_names_only_tools_of_the_catalog_and_stays_short():
@@ -154,40 +136,13 @@ def test_a_step_line_names_only_tools_of_the_catalog_and_stays_short():
     assert problems({"when": "the issue_reason is a lost card", "not_when": ""}, TOOLS, "Pass issue_reason to the tool.") == []  # a name of the step's documents
 
 
-def test_the_read_ahead_adds_what_the_instructions_and_the_conversation_show():
-    records = {**RECORDS, "cards_007": record("lookup", ["get_cards_4"])}
-    docs = {doc: {"title": f"Title of {doc}", "content": f"Text of {doc}. Check the card first."} for doc in records}
-    request = Catalog(cache(records), REQUEST_TOOLS, {doc: docs[doc]["title"] for doc in docs}, request=True)
-    ahead = doc_delivery.Ahead(request, records, REQUEST_TOOLS, docs)
-    assert (ahead.lookups, ahead.documents) == ({"L01": "get_cards_4"}, {"D01": "atm_005", "D02": "credit_004", "D03": "faq_006"})
-    assert "L01 | get_cards_4 | agent | Read the customer's cards. | Title of cards_007" in ahead.system
-    assert f"D01 | Title of atm_005 | with S01, S02 when: {ATM}" in ahead.system and "D02 | Title of credit_004 | with S01\n" in ahead.system and "D03 | Title of faq_006\n" in ahead.system
-    asked = []
-
-    def scripted(system, user):
-        asked.append((system, user))
-        if system == request.system:
-            return {"content": json.dumps({"steps": [item("S03", "dispute a charge")] if len(asked) == 1 else []}), "cost": 0.001, "billed": 0.001}
-        because = lambda name, phrase: {"id": name, "because": phrase}
-        return {"content": json.dumps({"kinds": [because("S03.K2", "Text of open_002")], "lookups": [because("L01", "check the card first"), because("L09", "check the card first")],
-                                       "steps": [because("S01", "dispute a charge"), because("S03", "dispute a charge")], "documents": [because("D01", "the agent said so")]}), "cost": 0.002, "billed": 0.002}
-
-    first, second = replay(conversation(), request, scripted, ahead)["turns"]
-    read, = first["ahead"]
-    assert second["ahead"] == [] and len(asked) == 3  # one read-ahead: only for the step the first utterance selected
-    assert asked[1][0] == ahead.system and asked[1][1].startswith("<step>\nS03 | open_account_1\n    S03.K1 | personal checking account\n    S03.K2 | business savings account\n</step>\n\n<instructions>\n<document title=\"Title of open_001\">")
-    assert asked[1][1].endswith("<conversation>\nagent: Hi! How can I help you today?\ncustomer: I want to dispute a charge.\n</conversation>")
-    assert (read["step"], read["kinds"], read["lookups"], read["steps"], read["documents"]) == ("open_account_1", ["open_002"], ["get_cards_4"], ["file_dispute_3"], [])
-    assert read["discarded"] == ["lookups: unknown id", "steps: unknown id", "documents: phrase not found"] and read["cost"] == 0.002  # not the step itself, no words of the agent
-
-
 CASES = {"file_dispute_3": [{"name": "ATM dispute", "when": "the disputed transaction is an ATM withdrawal", "decided_by": "said", "documents": ["atm_x"]},
                             {"name": "any", "when": "always", "decided_by": "said", "documents": ["rule_x"]}]}
 
 
 def test_cases_and_questions_are_listed_and_selected_with_a_phrase():
     records, titles = {**RECORDS, "hold_009": record("notice")}, {**TITLES, "hold_009": "What is a hold?"}
-    catalog = Catalog(cache(records), REQUEST_TOOLS, titles, request=True, cases=CASES, questions={"hold_009": "the customer asks what a hold is"})
+    catalog = Catalog(cache(records), TOOLS, titles, {}, CASES, {"hold_009": "the customer asks what a hold is"})
     assert catalog.cases == {"S01.C1": ("file_dispute_3", "ATM dispute")} and catalog.questions == {"Q01": "hold_009"}  # "any" is not a choice
     assert "    S01.C1 | ATM dispute | when: the disputed transaction is an ATM withdrawal" in catalog.system
     assert "Q01 | What is a hold? | when: the customer asks what a hold is" in catalog.system and '"cases": [], "questions": []}' in catalog.system
@@ -245,7 +200,7 @@ def test_the_request_key_gives_the_documents_of_its_composition():
 def test_replay_gives_the_documents_of_the_function_it_is_handed():
     answers = iter([{"steps": [item("S03", "dispute a charge")], "kinds": [item("S03.K2", "dispute a charge"), item("S03.K1", "dispute a charge")]}, {}])
     scripted = lambda system, user: {"content": json.dumps(next(answers))}
-    row = replay(conversation(), CATALOG, scripted, give=lambda state: {doc for docs in state["named"].values() for doc in docs})
+    row = replay(conversation(), CATALOG, scripted, lambda state: {doc for docs in state["named"].values() for doc in docs})
     first, second = row["turns"]
     assert (first["kinds"], first["named"], first["given"]) == ({"open_account_1": "open_002"}, {"open_account_1": ["open_002", "open_001"]}, ["open_001", "open_002"])
     assert (second["named"], second["given"]) == ({}, [])

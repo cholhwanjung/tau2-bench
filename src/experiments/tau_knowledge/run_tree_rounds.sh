@@ -6,7 +6,7 @@
 #   (trajectory_tree.py add --offline) lets one round measure what four rounds from an empty tree would.
 #   After a round every conversation is stored in the tree with its corrected grade, passed or not
 #   (trajectory_tree.py add). The grading of a round's task is used only for the rounds after it.
-#   Every round runs as A2 and BR were run: Haiku 5.5 at effort low for the agent and the customer,
+#   Every round runs as A2 was run: Haiku 5.5 at effort low for the agent and the customer,
 #   openai_embeddings retrieval with the ontology, the plan cache in $PLAN_CACHE, seed 300 + the round's number.
 # Results: data/simulations/bk_engine_<mode>_BRT<TAG>_r<n>_haiku55-low_haiku55-low/results.json, log next to it;
 #   trees: experiment-notes/procedure-engine/tree/<mode><TAG>/tree_r<n>.json (the tree after round n).

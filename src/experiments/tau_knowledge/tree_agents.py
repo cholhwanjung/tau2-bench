@@ -1,8 +1,11 @@
 """The agent that repeats a request's passed trajectory from the trajectory tree (PLAN 24.15, 2026-12-11): arm BRT.
 
-  tree_agent  The record agent (record_agents.RecordAgent, arm BR) with the trajectory tree in place of the list of
-              records. The verification, its time, the snapshot and the way a turn is repeated are BR's. What
-              differs is how it is decided what to repeat:
+  tree_agent  Arm A2's agent (plan_agents.PlanCacheAgent) with the trajectory tree in front of it. Code decides
+              what happens at each step; the agent's model is called only where no stored path applies. The time
+              of a verification and the way a turn is repeated are record_agents.RecordAgent's. Right after its
+              first successful verification the agent takes the snapshot: the look-ups of record_graph.SNAPSHOT
+              for that customer. They go to the environment as agent calls; the model does not see them.
+              (customer, snapshot) is the key. How it is decided what to repeat:
     - The state is (key, the calls made so far that changed something for the customer). At every customer
       message, and right after the snapshot, the node of that state is read off the stored paths
       (trajectory_tree.children). The agent is never bound to one conversation for good: where it is on the
@@ -10,7 +13,8 @@
       the way does not take the conversation off the tree.
     - Only passed paths are repeated (histories). The one being repeated is asked first and alone while it fits;
       when the customer is found to differ from it, it is ruled out at this node and the others are asked, the
-      most alike first, then the child with the higher Q and N. BR left its record for good at this point.
+      most alike first, then the child with the higher Q and N. (Arm BR, tried before the tree, repeated one
+      record per conversation and left it for good at this point.)
     - A history is asked at its next action first (ALIGN below at that turn): SAME means the customer has
       given all the action needs, and its calls and reply are repeated at once. NOT_YET: it is asked at its next
       turn, and SAME there repeats that turn's reply. DIFFERENT rules it out at this node. The question at the
@@ -31,8 +35,8 @@
       with the time of sending, because tau2 orders a conversation's messages by their times.
 
 The agent does not read the task. It reads the tree from the file in TAU2_TRAJECTORY_TREE (none: an empty tree) and
-the plan cache as A2 does; TAU2_TREE_ADVICE=0 turns the advice off. Its messages carry raw_data["record_graph"] as
-BR's do (the key, the path being repeated, the verdicts), so trajectory_tree.add reads the snapshot from them.
+the plan cache as A2 does; TAU2_TREE_ADVICE=0 turns the advice off. Its messages carry raw_data["record_graph"]
+(the key, the path being repeated, the verdicts; RecordAgent.out), so trajectory_tree.add reads the snapshot from them.
 Registered by tree_run.py, not by tau2's registry.
 """
 from __future__ import annotations
@@ -44,7 +48,6 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from experiments.tau_knowledge import procedure_graph as pg
 from experiments.tau_knowledge import record_agents as ra
 from experiments.tau_knowledge import record_graph as rg
 from experiments.tau_knowledge import trajectory_tree as tt
@@ -111,7 +114,7 @@ def anew(said: str | None) -> str:
 
 class TreeAgent(ra.RecordAgent):
     def __init__(self, tools, domain_policy, llm, llm_args=None, *, plans: dict, tree: dict, resolver=None, align=None, advise: bool = True):
-        super().__init__(tools=tools, domain_policy=domain_policy, llm=llm, llm_args=llm_args, plans=plans, graph={"records": []}, resolver=resolver, align=align or TreeAligner())
+        super().__init__(tools=tools, domain_policy=domain_policy, llm=llm, llm_args=llm_args, plans=plans, resolver=resolver, align=align or TreeAligner())
         self.keyed = tt.by_key(tree)
         self.left = not tree["paths"]  # nothing (more) to read off the tree
         self.advise = advise
@@ -153,7 +156,7 @@ class TreeAgent(ra.RecordAgent):
             return self.repeat(state) if self.decide(state.transcript, state.messages) else self.think(state)
         if self.waits == "repeat":
             state.messages.extend(ra.answers(message))
-            if (ra.answers(message)[0].content or "").startswith(pg.FAILED):  # the history does not hold here
+            if (ra.answers(message)[0].content or "").startswith(rg.FAILED):  # the history does not hold here
                 self.out_at.add((self.bound["source"], self.number))
                 self.waits, self.todo, self.bound = None, [], None
                 return self.think(state)

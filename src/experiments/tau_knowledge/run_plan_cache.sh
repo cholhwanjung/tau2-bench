@@ -16,22 +16,6 @@
 #              included (agent raw_replay_agent)
 #          A2 and R1 read $PLAN_CACHE, which `python -m experiments.tau_knowledge.plan_cache build` writes
 #          from the large model's passing train runs; R1 also needs `... plan_cache embed`.
-#          A1P A1T A1R  A1 with a search-result format (result_formats.py): A1P a document already received
-#              comes back as one line; A1T that, and only the first three documents of a search come with
-#              their text (the tool KB_open reads the others); A1R no document text in search results, the
-#              ontology's procedure records instead (KB_open reads the text)
-#          A2T  A2 with the search-result format of A1T
-#          A1L A1W  A1 with no document text in search results: A1L every document is listed by title and
-#              ontology line, and KB_open reads the text; A1W that, and each entry carries the document's
-#              when-to-open line (`python -m experiments.tau_knowledge.when_lines write` puts when.json into $ONTOLOGY)
-#          A1WR A1W with the reading rule stated: the policy ends with the rule (decide from the lines, read a
-#              document that looks needed in full before relying on it) and KB_search and KB_open are described
-#              as a list without text and the tool that reads the text (format when_rule)
-#          A2V  A2 with plan cache v2: reads $PLAN_CACHE_V2 (default $PLAN_CACHE-v2), built with
-#              `... plan_cache build ... --v2` (all four switches; plan_cache.py docstring)
-#          A2VT A2V with the late search-result switch: top3 after 125000 characters (full_text_budget)
-#          A2V-NAME  A2V on a cache with one switch only: reads $PLAN_CACHE_V2-NAME, built with that one flag
-#              (for example A2V-loop on a cache built with --ordered-loop into $PLAN_CACHE_V2-loop)
 #          ARM:TAG  the arm ARM once more, saved under the name ARMTAG (A2:c writes bk_plan_<mode>_A2c_...):
 #              a repeat at the same time as the other arms of the call, kept apart from the earlier run of ARM
 #   The arms of one call run at the same time, each with $CONC simulations, so that latency is measured
@@ -50,32 +34,24 @@ set -u
 cd "$(dirname "$0")/../../.."
 MODE=${1:?mode train|test}; shift
 case "$MODE" in train|test) ;; *) echo "mode must be train|test"; exit 1 ;; esac
-[ $# -gt 0 ] || { echo "give at least one arm (G A0 A1 A2 R1 A1P A1T A1R A1L A1W A1WR A2T A2V A2VT A2V-NAME, or ARM:TAG)"; exit 1; }
+[ $# -gt 0 ] || { echo "give at least one arm (G A0 A1 A2 R1, or ARM:TAG)"; exit 1; }
 AGENT=${AGENT:-haiku55}; EFFORT=${EFFORT:-none}
 USERSIM=${USERSIM:-haiku55}; USER_EFFORT=${USER_EFFORT:-none}
 CONC=${CONC:-6}; TRIALS=${TRIALS:-2}
 ONTOLOGY=${ONTOLOGY:-data/tau2/domains/banking_knowledge/ontology}
 PLAN_CACHE=${PLAN_CACHE:-data/tau2/domains/banking_knowledge/plan_cache}
-PLAN_CACHE_V2=${PLAN_CACHE_V2:-$PLAN_CACHE-v2}
-arm_config() {  # sets RC, KW, AG and CACHE, or stops before anything is started
-  AG=llm_agent; KW=""; CACHE=$PLAN_CACHE
+arm_config() {  # sets RC, KW and AG, or stops before anything is started
+  AG=llm_agent; KW=""
   case "$1" in
     G)  RC=golden_retrieval ;;
     A0) RC=openai_embeddings ;;
-    A1|A2|R1|A1P|A1T|A1R|A1L|A1W|A1WR|A2T|A2V|A2VT|A2V-*) RC=openai_embeddings; KW="\"ontology_dir\": \"$ONTOLOGY\""
-        case "$1" in A1P) KW="$KW, \"result_format\": \"pointer\"" ;; A1T|A2T) KW="$KW, \"result_format\": \"top3\"" ;; A1R) KW="$KW, \"result_format\": \"records\"" ;;
-          A2VT) KW="$KW, \"result_format\": \"top3\", \"full_text_budget\": 125000" ;;
-          A1L) KW="$KW, \"result_format\": \"listed\"" ;; A1W|A1WR) KW="$KW, \"result_format\": \"$([ "$1" = A1W ] && echo when || echo when_rule)\""
-              [ -f "$ONTOLOGY/when.json" ] || { echo "no when-to-open lines at $ONTOLOGY/when.json: run 'python -m experiments.tau_knowledge.when_lines write' first"; exit 1; } ;;
-        esac
-        KW="{$KW}"
+    A1|A2|R1) RC=openai_embeddings; KW="{\"ontology_dir\": \"$ONTOLOGY\"}"
         [ -f "$ONTOLOGY/ontology.json" ] || { echo "no ontology at $ONTOLOGY: run 'python -m experiments.tau_knowledge.ontology build' first"; exit 1; } ;;
     *) echo "unknown arm $1"; exit 1 ;;
   esac
   case "$1" in
-    A2|A2T|A2V|A2VT|A2V-*) AG=plan_cache_agent
-        case "$1" in A2V|A2VT) CACHE=$PLAN_CACHE_V2 ;; A2V-*) CACHE=$PLAN_CACHE_V2-${1#A2V-} ;; esac
-        [ -f "$CACHE/plans.json" ] || { echo "no plan cache at $CACHE: run 'python -m experiments.tau_knowledge.plan_cache build' first"; exit 1; } ;;
+    A2) AG=plan_cache_agent
+        [ -f "$PLAN_CACHE/plans.json" ] || { echo "no plan cache at $PLAN_CACHE: run 'python -m experiments.tau_knowledge.plan_cache build' first"; exit 1; } ;;
     R1) AG=raw_replay_agent
         grep -q '"embedding"' "$PLAN_CACHE/replay.json" 2>/dev/null || { echo "no embedded records at $PLAN_CACHE: run 'python -m experiments.tau_knowledge.plan_cache build' and 'embed' first"; exit 1; } ;;
   esac
@@ -95,7 +71,7 @@ for arm in "$@"; do
   arm_config "${arm%%:*}"
   name="bk_plan_${MODE}_${arm/:/}_${AGENT}-${EFFORT}_${USERSIM}-${USER_EFFORT}"
   echo "[$(date +%H:%M:%S)] start $name agent=$AG retrieval=$RC kwargs=${KW:-none}"
-  TAU2_PLAN_CACHE="$CACHE" uv run tau2 run --domain banking_knowledge --log-level WARNING --save-to "$name" --auto-resume \
+  TAU2_PLAN_CACHE="$PLAN_CACHE" uv run tau2 run --domain banking_knowledge --log-level WARNING --save-to "$name" --auto-resume \
     --agent "$AG" --agent-llm "$AGENT_LLM" --agent-llm-args "$AGENT_ARGS" \
     --user-llm "$USER_LLM" --user-llm-args "$USER_ARGS" --seed 300 \
     --retrieval-config "$RC" ${KW:+--retrieval-config-kwargs "$KW"} \

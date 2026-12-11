@@ -305,7 +305,7 @@ def extract(model: str, ids: list[str] | None, workers: int) -> int:
     return make_facts.build(
         argparse.Namespace(
             src=KNOWLEDGE_DOCUMENTS_DIR, out=RECORDS_DIR, model=model, workers=workers,
-            max_retries=2, limit=0, ids=wanted, required_only=False,
+            max_retries=2, ids=wanted,
         )
     )
 

@@ -5,7 +5,7 @@ in place of a search. A step is a tool of the environment. For every procedure-s
 a record: the tools the document is the instruction for (`home_of`), the tools whose use it governs without
 being their instruction (`applies_to`: criteria, limits, fees, codes), the case of a request it covers when
 sibling documents cover the others (`variant`), and the condition under which it is needed (`when`). The tools a
-document names and that are in neither list are the ones it only uses. `entries` turns the records into the
+document names and that are in neither list are the ones it only uses. doc_delivery.py turns the records into the
 cache: tool -> documents.
 
 The procedure side is found without a label: the families of the ontology that have no product and hold at least
@@ -201,16 +201,6 @@ def write(onto: dict, docs: list[dict], tools: dict[str, str], model: str, worke
     for doc_id, wrong in failed.items():
         print(f"  {doc_id}: {wrong[:4]}")
     return 1 if failed else 0
-
-
-def entries(records: dict[str, dict]) -> dict[str, list[dict]]:
-    """The cache: tool -> its documents, each with the relation ("home" or "applies"), the variant and the condition."""
-    found = defaultdict(list)
-    for doc_id, record in sorted(records.items()):
-        for relation, tools in (("home", record["home_of"]), ("applies", record["applies_to"])):
-            for tool in tools:
-                found[tool].append({"document": doc_id, "relation": relation, "variant": record["variant"], "when": record["when"]})
-    return dict(found)
 
 
 def main() -> None:

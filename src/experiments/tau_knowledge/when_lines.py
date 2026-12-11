@@ -1,8 +1,9 @@
 """When-to-open lines for the knowledge documents: one line per document that says in which situation to read it.
 
-The search-result format "when" (result_formats.py) shows the line next to a document's title and ontology line,
-in place of the document's text; the agent reads the text with KB_open. The line is to a document what the
-description of a skill is to the skill: the trigger, not a summary.
+The line is to a document what the description of a skill is to the skill: the trigger, not a summary. The lines
+were written for a search-result format that listed documents by title, ontology line and this line in place of
+their text (not kept: the agent read less). The step classifier of doc_delivery.py shows them for its question
+entries.
 
 usage:
   uv run python -m experiments.tau_knowledge.when_lines write [--model sonnet55] [--workers 8] [--families ID ...] [--out FILE]
@@ -27,9 +28,9 @@ from pathlib import Path
 from experiments.tau_knowledge.make_facts import DEFAULT_MODEL, NUM_RE, call_llm, load_docs
 from experiments.tau_knowledge.ontology import ONTOLOGY_DIR, find_tools
 from experiments.tau_knowledge.ontology_retrieval import label, load
-from experiments.tau_knowledge.result_formats import WHEN_FILE
 from tau2.domains.banking_knowledge.utils import KNOWLEDGE_DOCUMENTS_DIR
 
+WHEN_FILE = "when.json"  # in the ontology directory: {"lines": {document id: when to open it}}
 MAX_CHARS = 200
 ATTEMPTS = 3  # the first answer and up to two corrections
 SYSTEM = """You write the "when to open" lines for the documents of a bank's knowledge base.
